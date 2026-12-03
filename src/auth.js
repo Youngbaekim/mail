@@ -58,7 +58,7 @@ export function tokenLeft(email) {
   return t && fullScope(t) ? t.exp - Date.now() : -1;
 }
 export function dropToken(email) { ls.del(K_TOK + email); listeners.forEach((f) => f()); }
-const saveToken = (email, r) => ls.set(K_TOK + email, { t: r.access_token, scope: r.scope || SCOPES, exp: Date.now() + (Number(r.expires_in) || 3599) * 1000 });
+const saveToken = (email, r) => (failedAt.delete(email), ls.set(K_TOK + email, { t: r.access_token, scope: r.scope || SCOPES, exp: Date.now() + (Number(r.expires_in) || 3599) * 1000 }));
 
 /* ───────── Google 스크립트 ───────── */
 let gisP = null;
@@ -219,11 +219,33 @@ export async function silentRefresh(email) {
     return true;
   } catch { return false; }
 }
+/* 데스크톱: 토큰이 없거나 만료되면 '끊김'으로 보이기 전에 먼저 조용히 갱신 (같은 계정은 한 번만 동시에) */
+const refreshing = new Map();
+const failedAt = new Map();
+export const isRefreshing = (email) => refreshing.has(email);
+/** 조용한 갱신까지 실패해 사용자가 [다시 연결]을 눌러야 하는 상태인지 (데스크톱 전용) */
+export const needsReconnect = (email) => !D || failedAt.has(email);
+export function ensureToken(email) {
+  const t = token(email);
+  if (t || !D) return Promise.resolve(t);
+  if (!refreshing.has(email)) {
+    refreshing.set(email, silentRefresh(email).then((ok) => {
+      if (ok) failedAt.delete(email); else failedAt.set(email, Date.now());
+      return ok;
+    }).finally(() => { refreshing.delete(email); listeners.forEach((f) => f()); }));
+  }
+  return refreshing.get(email).then(() => token(email));
+}
+
 /** 데스크톱: 만료가 가까운 계정 모두 조용히 갱신 */
 export async function refreshAllSilently(minLeftMs = 10 * 60_000) {
   if (!D) return;
   let changed = false;
-  for (const a of accounts()) if (tokenLeft(a.email) < minLeftMs && (await silentRefresh(a.email))) changed = true;
+  for (const a of accounts()) {
+    if (tokenLeft(a.email) >= minLeftMs) continue;
+    if (await silentRefresh(a.email)) { failedAt.delete(a.email); changed = true; }
+    else if (!token(a.email)) { failedAt.set(a.email, Date.now()); changed = true; }
+  }
   if (changed) listeners.forEach((f) => f());
 }
 

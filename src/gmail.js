@@ -1,5 +1,5 @@
 // Gmail API 호출 — 계정(email)마다 해당 계정 토큰으로 호출
-import { token, dropToken, AuthError } from './auth.js';
+import { ensureToken, dropToken, AuthError } from './auth.js';
 import { parsePayload, hdr, parseAddrList, toB64url, bytesToB64 } from './mime.js';
 import * as cache from './cache.js';
 
@@ -11,15 +11,20 @@ async function call(email, path, { method = 'GET', body, query } = {}) {
   const qs = query ? '?' + new URLSearchParams(Object.entries(query).flatMap(([k, v]) =>
     v == null ? [] : Array.isArray(v) ? v.map((x) => [k, x]) : [[k, v]])).toString() : '';
   if (backend) return backend(email, method, path, query || {}, body);
-  const t = token(email);
+  let t = await ensureToken(email);
   if (!t) throw new AuthError(email);
-  for (let attempt = 0; ; attempt++) {
+  for (let attempt = 0, renewed = false; ; attempt++) {
     const r = await fetch(BASE + path + qs, {
       method,
       headers: { Authorization: `Bearer ${t}`, ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
-    if (r.status === 401) { dropToken(email); throw new AuthError(email); }
+    if (r.status === 401) {
+      dropToken(email);
+      // 데스크톱: 저장된 연결로 한 번 새로 받아 다시 시도
+      if (!renewed && (t = await ensureToken(email))) { renewed = true; continue; }
+      throw new AuthError(email);
+    }
     if ((r.status === 429 || r.status >= 500) && attempt < 4) { await new Promise((s) => setTimeout(s, 1000 * 2 ** attempt + Math.random() * 400)); continue; }
     if (!r.ok) {
       let msg = `${r.status}`, reason = '';
@@ -270,7 +275,7 @@ async function putMime(email, path, method, rawStr, meta, wrap) {
     const raw = toB64url(bytesToB64(bytes));
     return call(email, path, { method, body: wrap({ raw, ...meta }) });
   }
-  const t = token(email);
+  const t = await ensureToken(email);
   if (!t) throw new AuthError(email);
   const b = 'ybm' + Date.now().toString(36);
   const head = `--${b}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(wrap(meta))}\r\n--${b}\r\nContent-Type: message/rfc822\r\n\r\n`;

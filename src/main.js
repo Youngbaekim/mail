@@ -65,7 +65,9 @@ const state = {
 /* ───────── 공용 ───────── */
 const accs = () => auth.accounts();
 const acc = (email) => accs().find((a) => a.email === email) || { email, color: '#888', label: '?' };
-const connected = () => accs().filter((a) => auth.token(a.email));
+/** '끊김'(다시 연결 필요) — 데스크톱은 조용한 갱신이 실패했을 때만 */
+const isOff = (email) => !auth.token(email) && !auth.isRefreshing(email) && auth.needsReconnect(email);
+const connected = () => accs().filter((a) => !isOff(a.email));
 const accLabel = (a) => a.label || a.email.split('@')[0];
 const folderKey = (f = state.folder) => `${f.scope}|${f.label}`;
 const sigHtml = (a) => a.signatureHtml ?? (a.signature ? textToHtml(a.signature) : '');
@@ -184,7 +186,7 @@ function renderSide() {
     h += '</div>';
   }
   for (const a of list) {
-    const off = !auth.token(a.email);
+    const off = isOff(a.email);
     const exp = state.expanded.has(a.email);
     h += `<div class="f-sec" style="--acc:${a.color}"><div class="f-sec-h"><span class="dot" style="background:${a.color}"></span><span class="em" title="${esc(a.email)}">${esc(a.email)}</span>${off ? `<button class="acc-state off" data-reconnect="${esc(a.email)}" title="눌러서 다시 연결">연결</button>` : ''}</div>`;
     for (const k of ACC_MAIN) h += fItem(a.email, k, FOLDERS[k][0], FOLDERS[k][1], k === 'INBOX' ? state.unread[a.email] : 0);
@@ -313,7 +315,13 @@ function bindSearchPanel() {
 
 /* ───────── 2열: 목록 ───────── */
 function renderBanner() {
-  const off = accs().filter((a) => !auth.token(a.email));
+  // 데스크톱은 저장된 연결로 조용히 갱신부터 시도 → 그래도 안 될 때만 '끊김' 표시 (몇 초 깜박임 방지)
+  const off = accs().filter((a) => {
+    if (auth.token(a.email)) return false;
+    if (auth.isRefreshing(a.email)) return false;
+    if (!auth.needsReconnect(a.email)) { auth.ensureToken(a.email); return false; }
+    return true;
+  });
   const b = $('#banner');
   if (!off.length || !accs().length) { b.hidden = true; return; }
   b.hidden = false;
@@ -377,7 +385,7 @@ function query() {
 async function loadList({ append = false, silent = false } = {}) {
   const seq = append ? state.loadSeq : ++state.loadSeq;
   const f = state.folder;
-  const targets = (f.scope === 'all' ? accs() : accs().filter((a) => a.email === f.scope)).filter((a) => auth.token(a.email));
+  const targets = (f.scope === 'all' ? accs() : accs().filter((a) => a.email === f.scope)).filter((a) => !isOff(a.email));
   if (!append && !silent) { state.items = []; state.pages = {}; }
   state.loading = true;
   if (!silent) renderList();
@@ -438,7 +446,7 @@ async function loadList({ append = false, silent = false } = {}) {
 }
 
 async function refreshCounts() {
-  const list = accs().filter((a) => auth.token(a.email));
+  const list = accs().filter((a) => !isOff(a.email));
   await Promise.allSettled(list.map(async (a) => {
     state.unread[a.email] = await gm.unreadCount(a.email, 'INBOX');
     if (!state.labels[a.email]) state.labels[a.email] = await gm.listLabels(a.email);
@@ -1114,7 +1122,7 @@ const cp = { open: false, float: pref.get('cpFloat', false), mode: 'new', accoun
 let edMain = null, edSig = null;
 
 function fromOptions(sel) {
-  return accs().map((a) => `<option value="${esc(a.email)}"${a.email === sel ? ' selected' : ''}>${esc(a.name ? `${a.name} <${a.email}>` : a.email)}${auth.token(a.email) ? '' : ' (연결 필요)'}</option>`).join('');
+  return accs().map((a) => `<option value="${esc(a.email)}"${a.email === sel ? ' selected' : ''}>${esc(a.name ? `${a.name} <${a.email}>` : a.email)}${isOff(a.email) ? ' (연결 필요)' : ''}</option>`).join('');
 }
 const prefix = (p, s) => (new RegExp(`^\\s*(${p}|${p === 'Re' ? '회신|답장|RE' : '전달|FW|Fw'})\\s*:`, 'i').test(s) ? s : `${p}: ${s}`);
 const withoutMe = (list, me) => parseAddrList(list).filter((x) => x.email.toLowerCase() !== me && !accs().some((a) => a.email === x.email.toLowerCase()));
@@ -1394,7 +1402,7 @@ async function buildMessage({ draft = false } = {}) {
   const bad = all.filter((x) => !validEmail(x.email));
   if (!draft && !all.length) { $('#cp-to').focus(); throw new Error('받는 사람을 입력하세요.'); }
   if (!draft && bad.length) throw new Error(`주소 확인: ${bad.map((x) => x.email).join(', ')}`);
-  if (!auth.token(from)) throw new Error(`${from} 연결이 필요합니다. 왼쪽 '연결'을 누른 뒤 다시 시도하세요.`);
+  if (isOff(from)) throw new Error(`${from} 연결이 필요합니다. 왼쪽 '연결'을 누른 뒤 다시 시도하세요.`);
   const subject = $('#cp-subject').value.trim();
   const snap = snapshotCompose();
   const a = acc(from);
