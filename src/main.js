@@ -602,7 +602,7 @@ function renderReader() {
       </div>
     </article>`;
   });
-  const split = (k, label) => `<span class="split"><button class="btn-ghost" data-act="${k}">${label}</button><button class="btn-ghost sp-pop" data-popact="${k}" title="${label} — 새 창에서 쓰기 (메일을 보면서 작성)">${WIN_ICON}</button></span>`;
+  const split = (k, label) => `<span class="split"><button class="btn-ghost" data-act="${k}">${label}</button><button class="btn-ghost sp-pop" data-popact="${k}" data-lbl="${label}" title="${altInfo(label).title}">${altInfo(label).icon}</button></span>`;
   h += `<div class="r-reply">${split('reply', '답장')}${split('replyAll', '전체 답장')}${split('forward', '전달')}</div>`;
   $('#reader').innerHTML = h;
   applyZoom();
@@ -1221,6 +1221,23 @@ function setCpFloat(f) {
 
 /* ───────── 메일 쓰기 창 열기: 기본은 별도 창(팝업), 설정에서 '읽기 영역 안'으로 바꿀 수 있음 ───────── */
 const usePopup = () => !CPWIN && innerWidth > 860 && pref.get('cpMode', 'popup') === 'popup';
+/* ⧉ 보조 단추 = 설정과 '반대 방식'으로 쓰기 (설정이 별도 창이면 읽기 영역 안, 읽기 영역 안이면 별도 창) */
+const popDefault = () => pref.get('cpMode', 'popup') === 'popup';
+const PANE_ICON = '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.5"/><rect x="8" y="4" width="5" height="8" rx=".8" fill="currentColor"/></svg>';
+function altInfo(label = '') {
+  return popDefault()
+    ? { icon: PANE_ICON, title: `${label ? label + ' — ' : ''}읽기 영역 안에서 쓰기 (기본은 별도 창)` }
+    : { icon: WIN_ICON, title: `${label ? label + ' — ' : ''}새 창에서 쓰기 (메일을 보면서 작성, 기본은 읽기 영역 안)` };
+}
+function altCompose(opts) {
+  if (CPWIN) { openComposeHere(opts); return; }
+  if (popDefault()) openComposeHere(opts); else popOut(() => openComposeHere(opts));
+}
+function syncAltBtns() {
+  const b = $('#btn-compose-pop'); if (b) { const a = altInfo('새 메일'); b.innerHTML = a.icon; b.title = a.title; }
+  const c = $('#btn-compose'); if (c) c.title = `새 메일 (C) — ${popDefault() ? '별도 창' : '읽기 영역 안'}`;
+  $$('[data-popact]').forEach((x) => { const a = altInfo(x.dataset.lbl || ''); x.innerHTML = a.icon; x.title = a.title; });
+}
 function openCompose(opts = {}) {
   if (usePopup()) return popOut(() => openComposeHere(opts));
   return openComposeHere(opts);
@@ -1965,7 +1982,7 @@ async function openMenu(anchor) {
     if (k === 'prefetch') { bg.ranOnce = false; runPrefetch(); }
     if (k === 'wipe' && confirm('이 기기에 저장한 메일 사본을 모두 지울까요?\n(Gmail 서버의 메일은 그대로이며, 다시 미리 받습니다)')) { await cache.clearAll(); toast('기기 저장본을 지웠습니다.'); }
     if (k === 'install') doInstall();
-    if (k === 'cpmode') { const v = pref.get('cpMode', 'popup') === 'popup' ? 'inline' : 'popup'; pref.set('cpMode', v); toast(v === 'popup' ? '메일 쓰기를 별도 창으로 엽니다.' : '메일 쓰기를 읽기 영역 안에서 엽니다.'); }
+    if (k === 'cpmode') { const v = pref.get('cpMode', 'popup') === 'popup' ? 'inline' : 'popup'; pref.set('cpMode', v); syncAltBtns(); toast(v === 'popup' ? '메일 쓰기를 별도 창으로 엽니다.' : '메일 쓰기를 읽기 영역 안에서 엽니다.'); }
     if (k === 'reload') reloadApp();
     if (k === 'autostart') { await DESK.setAutoStart(!deskInfo.autoStart); toast(!deskInfo.autoStart ? 'Windows를 시작할 때 YB-Mail이 트레이에서 자동 실행됩니다.' : '자동 실행을 껐습니다.'); }
     if (k === 'cid') { const v = prompt('OAuth 클라이언트 ID', auth.clientId()); if (v != null) { auth.setClientId(v); toast('저장했습니다. 계정을 다시 연결하세요.'); } }
@@ -2368,7 +2385,8 @@ function bind() {
   $('#btn-side').onclick = () => document.body.classList.add('drawer');
   $('#btn-side-close').onclick = $('#scrim').onclick = () => document.body.classList.remove('drawer');
   $('#btn-compose').onclick = $('#fab').onclick = () => { document.body.classList.remove('drawer'); openCompose({ mode: 'new' }); };
-  $('#btn-compose-pop').onclick = () => { document.body.classList.remove('drawer'); popOut(() => openComposeHere({ mode: 'new' })); };
+  $('#btn-compose-pop').onclick = () => { document.body.classList.remove('drawer'); altCompose({ mode: 'new' }); };
+  syncAltBtns();
   $('#cp-pop').onclick = (e) => { e.stopPropagation(); popOut(); };
   $('#btn-add-acc').onclick = () => doAdd();
   $('#zoom-in').onclick = () => setZoom(state.zoom + 10);
@@ -2444,7 +2462,7 @@ function bind() {
     const go = e.target.closest('[data-go="list"]');
     if (go) { $('#app').dataset.view = 'list'; return; }
     const pa = e.target.closest('[data-popact]');
-    if (pa) { const k = pa.dataset.popact; popOut(() => openComposeHere({ mode: k })); return; }
+    if (pa) { altCompose({ mode: pa.dataset.popact }); return; }
     const bulk = e.target.closest('[data-bulk]');
     if (bulk) { const k = bulk.dataset.bulk; if (k === 'clear') { state.checked.clear(); renderList(); renderReader(); } else actOn(k, checkedItems()); return; }
     const a = e.target.closest('[data-act]');
