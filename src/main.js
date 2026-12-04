@@ -717,6 +717,16 @@ async function fillBody(el, showImages = state.showImages) {
       } else if (href.startsWith('#')) { /* 문서 안 이동 */ } else if (!/^https?:/i.test(href)) e.preventDefault();
     });
     doc.addEventListener('keydown', onKey);
+    // 본문 오른쪽 클릭 → ⋯ 메뉴와 같은 메뉴 (선택한 글·링크가 있으면 복사 항목 추가)
+    doc.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      const r = frame.getBoundingClientRect();
+      const k = frame.clientWidth ? r.width / frame.clientWidth : 1;
+      const sel = String(doc.getSelection?.() || '').trim();
+      const a = e.target.closest?.('a[href]');
+      const href = a && /^(https?|mailto):/i.test(a.getAttribute('href') || '') ? a.href : '';
+      msgMenu({ x: r.left + e.clientX * k + 2, y: r.top + e.clientY * k + 2 }, m, { sel, href });
+    });
   };
 }
 
@@ -941,11 +951,11 @@ function onZoomWheel(e) {
 }
 
 /* ───────── 인쇄 (A4 세로) ───────── */
-async function printThread() {
+async function printThread(only = null) {
   const th = state.thread;
   if (!th) return;
   const inTrash = state.folder.label === 'TRASH';
-  const msgs = th.messages.filter((m) => !m.labelIds.includes('DRAFT') && (inTrash ? m.labelIds.includes('TRASH') : !m.labelIds.includes('TRASH')));
+  const msgs = only ? [only] : th.messages.filter((m) => !m.labelIds.includes('DRAFT') && (inTrash ? m.labelIds.includes('TRASH') : !m.labelIds.includes('TRASH')));
   toast('인쇄 준비 중…', 0);
   let body = '';
   for (const m of msgs) {
@@ -984,6 +994,44 @@ async function printThread() {
   f.contentWindow.focus();
   f.contentWindow.print();
   setTimeout(() => f.remove(), 60_000);
+}
+
+/* ───────── 메일 카드 메뉴 (⋯ 단추와 본문 오른쪽 클릭 공통) ───────── */
+const safeName = (m) => (m.subject || 'mail').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
+function msgMenu(at, m, ctx = {}) {
+  const top = (ctx.sel ? mi('copy', '복사', { icon: '⧉', hint: 'Ctrl+C' }) : '')
+    + (ctx.href ? mi('copylink', '링크 주소 복사', { icon: '🔗' }) : '')
+    + (ctx.sel || ctx.href ? '<hr>' : '');
+  showPop(at, top + mi('reply', '답장', { icon: '↩' }) + mi('replyAll', '전체 답장', { icon: '⤶' }) + mi('forward', '전달', { icon: '↪' })
+    + '<hr>' + mi('print1', '이 메일 인쇄', { icon: '🖨' })
+    + '<hr>' + mi('src', '원본 보기 (발신 인증·헤더)', { icon: '🔎' })
+    + (m.html ? mi('htmlsrc', 'HTML 소스 보기', { icon: '&lt;/&gt;' }) : '')
+    + mi('eml', '원본(.eml) 저장', { icon: '🧾' }) + mi('orig', 'Gmail 웹에서 열기', { icon: '🌐' }), async (x) => {
+    if (x === 'copy') navigator.clipboard.writeText(ctx.sel).then(() => toast('복사했습니다.'), () => toast('복사하지 못했습니다.'));
+    else if (x === 'copylink') navigator.clipboard.writeText(ctx.href).then(() => toast('링크 주소를 복사했습니다.'), () => toast('복사하지 못했습니다.'));
+    else if (x === 'print1') printThread(m);
+    else if (x === 'orig') window.open(gmailWebUrl(m), '_blank');
+    else if (x === 'src') showOriginal(m);
+    else if (x === 'htmlsrc') showHtmlSource(m);
+    else if (x === 'eml') { try { const d = await gm.getRawEml(m.account, m.id); saveToDownloads(new Blob([b64ToBytes(d)], { type: 'message/rfc822' }), `${safeName(m)}.eml`); } catch (er) { fail(er, 'eml'); } }
+    else openCompose({ mode: x, msg: m });
+  });
+}
+
+/** HTML 소스 보기 — 보낸 쪽이 만든 본문 HTML 그대로 (줄 번호·복사·저장) */
+function showHtmlSource(m) {
+  const src = m.html || '';
+  const lines = src.split(/\r?\n/);
+  const w = modal(`<h3>&lt;/&gt; HTML 소스 <small>${esc(m.subject || '')}</small></h3>
+    <p class="modal-tip">보낸 쪽이 만든 본문 HTML입니다 (${lines.length.toLocaleString()}줄 · ${sizeText(new Blob([src]).size)}). 화면에는 스크립트·외부 요소를 걸러 표시합니다.</p>
+    <div class="hs-bar"><label><input type="checkbox" id="hs-wrap" checked> 긴 줄 접기</label></div>
+    <pre class="hs-pre wrap">${lines.map((l, i) => `<span class="ln">${i + 1}</span>${esc(l)}`).join('\n')}</pre>
+    <div class="modal-foot"><button class="btn-ghost" data-copy>소스 복사</button><button class="btn-ghost" data-save>.html 저장</button><button class="btn-primary" data-close>닫기</button></div>`);
+  w.classList.add('modal-src');
+  w.addEventListener('click', (e) => { if (e.target === w || e.target.closest('[data-close]')) w.remove(); });
+  w.querySelector('#hs-wrap').onchange = (e) => w.querySelector('.hs-pre').classList.toggle('wrap', e.target.checked);
+  w.querySelector('[data-copy]').onclick = () => navigator.clipboard.writeText(src).then(() => toast('HTML 소스를 복사했습니다.'), () => toast('복사하지 못했습니다.'));
+  w.querySelector('[data-save]').onclick = () => saveToDownloads(new Blob([src], { type: 'text/html;charset=utf-8' }), `${safeName(m)}.html`);
 }
 
 /** 새로고침 — 쓰는 중인 메일·발송 대기 메일이 있으면 확인 */
@@ -2417,12 +2465,7 @@ function bind() {
     if (ma && m) {
       if (ma.dataset.mact === 'trash1' || ma.dataset.mact === 'untrash1') { trashOne(m, ma.dataset.mact === 'untrash1'); return; }
       if (ma.dataset.mact === 'reply') openCompose({ mode: 'reply', msg: m });
-      else showPop(ma, mi('reply', '답장', { icon: '↩' }) + mi('replyAll', '전체 답장', { icon: '⤶' }) + mi('forward', '전달', { icon: '↪' }) + '<hr>' + mi('src', '원본 보기 (발신 인증·헤더)', { icon: '🔎' }) + mi('eml', '원본(.eml) 저장', { icon: '🧾' }) + mi('orig', 'Gmail 웹에서 열기', { icon: '🌐' }), async (x) => {
-        if (x === 'orig') window.open(gmailWebUrl(m), '_blank');
-        else if (x === 'src') showOriginal(m);
-        else if (x === 'eml') { try { const d = await gm.getRawEml(m.account, m.id); saveToDownloads(new Blob([b64ToBytes(d)], { type: 'message/rfc822' }), `${(m.subject || 'mail').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60)}.eml`); } catch (er) { fail(er, 'eml'); } }
-        else openCompose({ mode: x, msg: m });
-      });
+      else msgMenu(ma, m);
       return;
     }
     const dr = e.target.closest('[data-draft]');
