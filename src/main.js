@@ -24,14 +24,28 @@ const pref = {
   set: (k, v) => { try { localStorage.setItem(PFX + k, JSON.stringify(v)); } catch { /* 무시 */ } },
 };
 
+/* 왼쪽 편지함 아이콘: 선 굵기 1.75 단색 선 아이콘 (글자색을 따라감 → 다크 모드·선택 색 자동) */
+const svgI = (d, extra = '') => `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="${d}"/>${extra}</svg>`;
+const ICONS = {
+  INBOX: svgI('M3 13.5h4.5l1.5 2.5h6l1.5-2.5H21M5.2 5.6 3 13.5V18a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4.5l-2.2-7.9A2 2 0 0 0 16.9 4H7.1a2 2 0 0 0-1.9 1.6Z'),
+  UNIFIED: svgI('M3 14.5h4.2l1.4 2.3h6.8l1.4-2.3H21M5 7.8 3 14.5V18a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-3.5l-2-6.7M6.5 4h11'),
+  STARRED: svgI('m12 3.5 2.6 5.3 5.9.9-4.25 4.1 1 5.85L12 16.9l-5.25 2.75 1-5.85L3.5 9.7l5.9-.9Z'),
+  DRAFT: svgI('M13 4H6a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7M18.4 3.6a2 2 0 0 1 2.9 2.9L12.5 15.3l-3.8.9.9-3.8Z'),
+  SENT: svgI('M21 3 10.5 13.5M21 3l-6.5 18-4-7.5L3 9.5Z'),
+  ALL: svgI('M4 8.5V18a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8.5M10 12.5h4', '<rect x="2.75" y="4" width="18.5" height="4.5" rx="1.2" fill="none" stroke="currentColor" stroke-width="1.75"/>'),
+  SPAM: svgI('M12 3 4 6v5.5c0 4.6 3.4 8.4 8 9.5 4.6-1.1 8-4.9 8-9.5V6Zm0 5.5v4m0 3.2v.1'),
+  TRASH: svgI('M3.5 6.5h17M9 6.5V4.8A1.3 1.3 0 0 1 10.3 3.5h3.4A1.3 1.3 0 0 1 15 4.8v1.7m3.5 0-.8 12.1A2 2 0 0 1 15.7 20.5H8.3a2 2 0 0 1-2-1.9L5.5 6.5m4.5 4.5v5.5m4-5.5v5.5'),
+  LABEL: svgI('M20.4 13.6 13.6 20.4a1.9 1.9 0 0 1-2.7 0L3.5 13V3.5H13l7.4 7.4a1.9 1.9 0 0 1 0 2.7Z', '<circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/>'),
+};
+const CHEV = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
 const FOLDERS = {
-  INBOX: ['받은편지함', '📥'],
-  STARRED: ['별표', '★'],
-  DRAFT: ['임시메일함', '📝'],
-  SENT: ['보낸편지함', '📤'],
-  ALL: ['전체 보관함', '🗂'],
-  SPAM: ['스팸', '⚠'],
-  TRASH: ['휴지통', '🗑'],
+  INBOX: ['받은편지함', ICONS.INBOX],
+  STARRED: ['별표', ICONS.STARRED],
+  DRAFT: ['임시메일함', ICONS.DRAFT],
+  SENT: ['보낸편지함', ICONS.SENT],
+  ALL: ['전체 보관함', ICONS.ALL],
+  SPAM: ['스팸', ICONS.SPAM],
+  TRASH: ['휴지통', ICONS.TRASH],
 };
 const ALL_FOLDERS = ['INBOX', 'STARRED', 'DRAFT', 'SENT', 'ALL', 'SPAM', 'TRASH'];
 const ACC_MAIN = ['INBOX', 'DRAFT', 'SENT', 'SPAM'];
@@ -182,7 +196,7 @@ function renderSide() {
   let h = '';
   if (list.length > 1) {
     h += `<div class="f-sec"><div class="f-sec-h"><span class="em">모든 계정</span></div>`;
-    for (const k of ALL_MAIN) h += fItem('all', k, k === 'INBOX' ? '통합 받은편지함' : FOLDERS[k][0], FOLDERS[k][1], k === 'INBOX' ? total : 0);
+    for (const k of ALL_MAIN) h += fItem('all', k, k === 'INBOX' ? '통합 받은편지함' : FOLDERS[k][0], k === 'INBOX' ? ICONS.UNIFIED : FOLDERS[k][1], k === 'INBOX' ? total : 0);
     h += '</div>';
   }
   for (const a of list) {
@@ -190,11 +204,11 @@ function renderSide() {
     const exp = state.expanded.has(a.email);
     h += `<div class="f-sec" style="--acc:${a.color}"><div class="f-sec-h"><span class="dot" style="background:${a.color}"></span><span class="em" title="${esc(a.email)}">${esc(a.email)}</span>${off ? `<button class="acc-state off" data-reconnect="${esc(a.email)}" title="눌러서 다시 연결">연결</button>` : ''}</div>`;
     for (const k of ACC_MAIN) h += fItem(a.email, k, FOLDERS[k][0], FOLDERS[k][1], k === 'INBOX' ? state.unread[a.email] : 0);
-    h += `<button class="f-more" data-expand="${esc(a.email)}">${exp ? '▾ 접기' : '▸ 별표·전체 보관함·휴지통·라벨'}</button>`;
+    h += `<button class="f-more" data-expand="${esc(a.email)}"><span class="chev${exp ? ' open' : ''}">${CHEV}</span>${exp ? '접기' : '별표·전체 보관함·휴지통·라벨'}</button>`;
     if (exp) {
       h += '<div class="f-sub">';
       for (const k of ACC_MORE) h += fItem(a.email, k, FOLDERS[k][0], FOLDERS[k][1]);
-      for (const l of state.labels[a.email] || []) h += fItem(a.email, l.id, l.name, '🏷');
+      for (const l of state.labels[a.email] || []) h += fItem(a.email, l.id, l.name, ICONS.LABEL);
       h += '</div>';
     }
     h += '</div>';

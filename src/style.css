@@ -105,15 +105,21 @@ body.cp-window #cp-float, body.cp-window #cp-pop, body.cp-window #cp-min { displ
 .f-item { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 10px; border-radius: 8px; font-size: 14px; text-align: left; }
 .f-item:hover { background: var(--accent-soft); }
 .f-item.active { background: var(--accent-soft); color: var(--accent); font-weight: 700; }
-.f-item .ic { width: 18px; text-align: center; flex: none; opacity: .85; }
+.f-item .ic { width: 18px; height: 18px; flex: none; display: grid; place-items: center; color: var(--soft); }
+.f-item .ic svg { display: block; }
+.f-item:hover .ic { color: var(--ink); }
+.f-item.active .ic { color: var(--accent); }
+.f-item.active .ic svg { stroke-width: 2; }
 .f-item .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.f-item .n { font-size: 12px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
+.f-item .n { min-width: 20px; padding: 0 6px; border-radius: 10px; background: var(--accent); color: var(--pane); font-size: 11px; font-weight: 700; line-height: 18px; text-align: center; font-variant-numeric: tabular-nums; }
 .f-sub { padding-left: 14px; }
 .f-sub .f-item { font-size: 13px; padding: 5px 10px; }
 .acc-state { font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 9px; white-space: nowrap; }
 .acc-state.off { color: var(--warn); background: var(--warn-bg); }
 button.acc-state.off:hover { outline: 1px solid var(--warn); }
-.f-more { padding: 3px 10px; font-size: 12px; color: var(--soft); }
+.f-more { display: flex; align-items: center; gap: 6px; padding: 3px 10px 3px 12px; font-size: 12px; color: var(--soft); }
+.f-more .chev { display: grid; place-items: center; transition: transform .15s; }
+.f-more .chev.open { transform: rotate(90deg); }
 .f-more:hover { color: var(--accent); }
 
 /* 2열: 목록 */
@@ -632,3 +638,7 @@ small.al { color: var(--ok); margin-left: 4px; } small.mis { color: var(--warn);
 .src-raw { margin-top: 14px; font-size: 12.5px; }
 .src-raw summary { cursor: pointer; color: var(--accent); font-weight: 600; }
 .src-raw pre { max-height: 340px; overflow: auto; margin: 8px 0 0; padding: 10px; border-radius: 8px; background: var(--side); font: 11.5px/1.5 Consolas, 'D2Coding', monospace; white-space: pre-wrap; word-break: break-all; }
+/* 왼쪽 단추 속 선 아이콘 정렬 */
+.btn-compose { display: inline-flex; align-items: center; justify-content: center; gap: 7px; }
+#btn-add-acc { display: inline-flex; align-items: center; gap: 5px; }
+#btn-menu svg, .fab svg { display: block; margin: auto; }
