@@ -308,12 +308,28 @@ export async function draftIdOf(email, messageId) {
 
 /* ───────── 차단(필터) — gmail.settings.basic 권한 ───────── */
 /** 보낸 사람 차단: 앞으로 오는 메일을 스팸함으로 (스팸 지정이 거부되면 휴지통으로) */
+const isDup = (e) => /already exists/i.test(e?.message || '');
+/** 같은 주소의 기존 차단 필터 (Gmail 웹 '차단'으로 만든 것도 포함) */
+async function existingBlock(email, from) {
+  const r = await call(email, 'settings/filters');
+  const f = (r.filter || []).find((x) => String(x.criteria?.from || '').toLowerCase() === from.toLowerCase());
+  if (!f) return null;
+  const add = f.action?.addLabelIds || [];
+  return { id: f.id, existing: true, to: add.includes('TRASH') ? 'TRASH' : 'SPAM' };
+}
 export async function blockSender(email, from) {
   try {
     return { ...(await call(email, 'settings/filters', { method: 'POST', body: { criteria: { from }, action: { addLabelIds: ['SPAM'], removeLabelIds: ['INBOX'] } } })), to: 'SPAM' };
   } catch (e) {
     if (e instanceof AuthError) throw e;
-    return { ...(await call(email, 'settings/filters', { method: 'POST', body: { criteria: { from }, action: { addLabelIds: ['TRASH'] } } })), to: 'TRASH' };
+    // 이미 같은 필터가 있으면 오류 대신 '이미 차단됨'으로 처리 (기존 메일 이동은 계속)
+    if (isDup(e)) return (await existingBlock(email, from)) || { existing: true, to: 'SPAM' };
+    try {
+      return { ...(await call(email, 'settings/filters', { method: 'POST', body: { criteria: { from }, action: { addLabelIds: ['TRASH'] } } })), to: 'TRASH' };
+    } catch (e2) {
+      if (isDup(e2)) return (await existingBlock(email, from)) || { existing: true, to: 'TRASH' };
+      throw e2;
+    }
   }
 }
 export async function listBlocked(email) {

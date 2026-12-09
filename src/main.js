@@ -2184,15 +2184,16 @@ async function blockSenders(items) {
      <label class="chk-row"><input type="checkbox" id="blk-old" checked> 이미 받은 메일도 스팸함으로 옮기기</label>`,
     [['cancel', '취소', 'btn-ghost'], ['ok', '차단', 'btn-primary danger-bg']], (w) => ({ old: $('#blk-old', w).checked }));
   if (r.k !== 'ok') return;
-  let n = 0, moved = 0, toTrash = false;
+  let n = 0, dup = 0, moved = 0, toTrash = false;
   try {
     for (const p of pairs) {
       const f = await gm.blockSender(p.account, p.email);
-      if (f.to === 'TRASH') toTrash = true;
-      n++;
+      if (f.to === 'TRASH' && !f.existing) toTrash = true;
+      if (f.existing) dup++; else n++;
       if (r.old) moved += await gm.moveFromSender(p.account, p.email, f.to);
     }
-    toast(`${n}개 주소를 차단했습니다${moved ? ` · 기존 메일 ${moved}개 이동` : ''}${toTrash ? ' (스팸함 지정이 거부되어 휴지통으로 가도록 설정)' : ''}.`, 7000);
+    const parts = [n && `${n}개 주소를 차단했습니다`, dup && `${dup}개는 이미 차단된 주소입니다`].filter(Boolean).join(' · ');
+    toast(`${parts}${moved ? ` · 기존 메일 ${moved}개 이동` : ''}${toTrash ? ' (스팸함 지정이 거부되어 휴지통으로 가도록 설정)' : ''}.`, 7000);
     loadList({ silent: true }); refreshCounts();
   } catch (e) {
     if (e instanceof auth.AuthError) { toast('필터 권한이 필요합니다. 계정을 다시 연결(동의)한 뒤 시도하세요.', 8000); renderBanner(); renderSide(); }
