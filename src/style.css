@@ -650,3 +650,8 @@ small.al { color: var(--ok); margin-left: 4px; } small.mis { color: var(--warn);
 .hs-pre.wrap { white-space: pre-wrap; word-break: break-all; }
 .hs-pre .ln { display: inline-block; width: 4.2em; padding-right: 10px; margin-right: 8px; text-align: right; color: var(--soft); opacity: .7; border-right: 1px solid var(--line); user-select: none; }
 .hs-pre.wrap .ln { float: none; }
+
+/* 본문 스마트 다크 */
+.m-frame.dark { background: #1f2328; }
+.m-quick .mq-dark { font-size: 14px; }
+.m-quick .mq-dark[hidden] { display: none; }

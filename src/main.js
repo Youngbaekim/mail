@@ -587,7 +587,7 @@ function renderReader() {
           <div class="m-snip">${files.length ? '📎 ' : ''}${esc(m.snippet)}</div>
         </div>
         <div class="m-date">${longDate(m.date)}</div>
-        <div class="m-quick"><button class="mq-txt" data-mact="reply" title="이 메일에 답장">답장</button><button data-mact="${inTrash ? 'untrash1' : 'trash1'}" title="${inTrash ? '이 메일만 복원' : '이 메일만 삭제 (대화의 다른 메일은 그대로)'}">${inTrash ? '♻' : '🗑'}</button><button data-mact="more" title="더 보기">⋯</button></div>
+        <div class="m-quick"><button class="mq-dark" data-mact="bodydark"${isDark() ? '' : ' hidden'} title="본문 밝게·어둡게">${msgDark(m) ? '☀' : '🌙'}</button><button class="mq-txt" data-mact="reply" title="이 메일에 답장">답장</button><button data-mact="${inTrash ? 'untrash1' : 'trash1'}" title="${inTrash ? '이 메일만 복원' : '이 메일만 삭제 (대화의 다른 메일은 그대로)'}">${inTrash ? '♻' : '🗑'}</button><button data-mact="more" title="더 보기">⋯</button></div>
       </div>
       ${rc.box}
       <div class="m-body">
@@ -684,6 +684,64 @@ async function inlineCid(m, html) {
   return html;
 }
 
+/* ───────── 본문 스마트 다크: 다크 모드에서 글자색·배경색만 어두운 테마에 맞게 (그림·인쇄·답장은 원래 색) ───────── */
+const bodyDarkOn = () => isDark() && pref.get('bodyDark', true);
+const msgDark = (m) => bodyDarkOn() && !(state.thread?.bodyLight?.has(m.id));
+function parseRGB(c) {
+  const r = /rgba?\(([\d.]+),\s*([\d.]+),\s*([\d.]+)(?:,\s*([\d.]+))?\)/.exec(c || '');
+  return r ? [+r[1] / 255, +r[2] / 255, +r[3] / 255, r[4] == null ? 1 : +r[4]] : null;
+}
+function rgb2hsl([r, g, b]) {
+  const mx = Math.max(r, g, b), mn = Math.min(r, g, b), l = (mx + mn) / 2;
+  if (mx === mn) return [0, 0, l];
+  const d = mx - mn, s = l > 0.5 ? d / (2 - mx - mn) : d / (mx + mn);
+  const h = mx === r ? (g - b) / d + (g < b ? 6 : 0) : mx === g ? (b - r) / d + 2 : (r - g) / d + 4;
+  return [h / 6, s, l];
+}
+const hslCss = (h, s, l, a = 1) => `hsla(${Math.round(h * 360)},${Math.round(s * 100)}%,${Math.round(l * 100)}%,${a})`;
+const DARK_PAPER = '#1f2328', DARK_INK = '#e3e7eb';
+function darkenDoc(doc) {
+  const win = doc.defaultView;
+  doc.documentElement.style.setProperty('background', DARK_PAPER, 'important');
+  doc.body.style.setProperty('color', DARK_INK);
+  const set = (el, prop, val) => el.style.setProperty(prop, val, 'important');
+  for (const el of doc.body.querySelectorAll('*')) {
+    if (/^(IMG|SVG|VIDEO|CANVAS|PICTURE|IFRAME)$/i.test(el.tagName)) continue;
+    const cs = win.getComputedStyle(el);
+    // 배경: 밝은 배경 → 어둡게 (색조는 유지, 채도는 조금 낮춤) / 배경 그림이 있으면 그대로
+    const bg = parseRGB(cs.backgroundColor);
+    if (bg && bg[3] > 0.05 && cs.backgroundImage === 'none') {
+      const [h, sat, l] = rgb2hsl(bg);
+      if (l > 0.5) set(el, 'background-color', hslCss(h, sat * 0.6, 0.11 + (1 - l) * 0.32, bg[3]));
+    }
+    // 글자: 어두운 글자 → 밝게, 색 있는 글자는 밝은 톤으로
+    const fg = parseRGB(cs.color);
+    if (fg) {
+      const [h, sat, l] = rgb2hsl(fg);
+      if (l < 0.6) set(el, 'color', hslCss(h, Math.min(sat, 0.75), sat > 0.25 ? Math.max(0.68, 0.9 - l * 0.4) : 0.9 - l * 0.35, fg[3]));
+    }
+    // 테두리: 밝은 선 → 어두운 회색 계열
+    for (const side of ['top', 'right', 'bottom', 'left']) {
+      if (cs[`border-${side}-style`] === 'none' || parseFloat(cs[`border-${side}-width`]) === 0) continue;
+      const bc = parseRGB(cs[`border-${side}-color`]);
+      if (bc) { const [h, sat, l] = rgb2hsl(bc); if (l > 0.55) set(el, `border-${side}-color`, hslCss(h, sat * 0.5, 0.32, bc[3])); }
+    }
+  }
+}
+/** 열린 메일 본문을 지금 테마로 다시 그림 */
+function refillBodies() { $$('#reader .msg:not(.collapsed):not(.draft-msg)').forEach((el) => fillBody(el)); syncBodyDarkBtns(); }
+function syncBodyDarkBtns() {
+  const on = bodyDarkOn();
+  $$('#reader .msg').forEach((el) => {
+    const b = el.querySelector('[data-mact="bodydark"]'); if (!b) return;
+    b.hidden = !on && !isDark();
+    const m = state.thread?.messages.find((x) => x.id === el.dataset.mid);
+    const dark = m && msgDark(m);
+    b.textContent = dark ? '☀' : '🌙';
+    b.title = dark ? '이 메일 본문을 원래 색(흰 종이)으로 보기' : '이 메일 본문도 어둡게 보기';
+  });
+}
+
 async function fillBody(el, showImages = state.showImages) {
   const m = state.thread?.messages.find((x) => x.id === el.dataset.mid);
   if (!m) return;
@@ -700,6 +758,9 @@ async function fillBody(el, showImages = state.showImages) {
     const fit = () => { frame.style.height = Math.max(60, Math.ceil(doc.body.getBoundingClientRect().height) + 12) + 'px'; };
     frame._fit = fit;
     doc.documentElement.style.zoom = (state.zoom / 100) * state.fscale;
+    const dk = msgDark(m);
+    frame.classList.toggle('dark', dk);
+    if (dk) { try { darkenDoc(doc); } catch (er) { console.warn('[YB-Mail] 본문 다크', er); } }
     fit();
     doc.addEventListener('wheel', onZoomWheel, { passive: false });
     doc.addEventListener('pointerdown', () => { if (!$('#pop').hidden) closePop(); });
@@ -996,6 +1057,14 @@ async function printThread(only = null) {
   setTimeout(() => f.remove(), 60_000);
 }
 
+function toggleBodyDark(m, el) {
+  const th = state.thread; if (!th) return;
+  th.bodyLight = th.bodyLight || new Set();
+  if (!bodyDarkOn()) { pref.set('bodyDark', true); th.bodyLight.clear(); refillBodies(); toast('다크 모드에서 메일 본문도 어둡게 봅니다 (⚙에서 끌 수 있음).'); return; }
+  th.bodyLight.has(m.id) ? th.bodyLight.delete(m.id) : th.bodyLight.add(m.id);
+  if (el) fillBody(el); syncBodyDarkBtns();
+}
+
 /* ───────── 메일 카드 메뉴 (⋯ 단추와 본문 오른쪽 클릭 공통) ───────── */
 const safeName = (m) => (m.subject || 'mail').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
 function msgMenu(at, m, ctx = {}) {
@@ -1003,6 +1072,7 @@ function msgMenu(at, m, ctx = {}) {
     + (ctx.href ? mi('copylink', '링크 주소 복사', { icon: '🔗' }) : '')
     + (ctx.sel || ctx.href ? '<hr>' : '');
   showPop(at, top + mi('reply', '답장', { icon: '↩' }) + mi('replyAll', '전체 답장', { icon: '⤶' }) + mi('forward', '전달', { icon: '↪' })
+    + (isDark() ? '<hr>' + mi('bodydark', msgDark(m) ? '본문 원래 색(흰 종이)으로 보기' : '본문도 어둡게 보기', { icon: msgDark(m) ? '☀' : '🌙' }) : '')
     + '<hr>' + mi('print1', '이 메일 인쇄', { icon: '🖨' })
     + '<hr>' + mi('src', '원본 보기 (발신 인증·헤더)', { icon: '🔎' })
     + (m.html ? mi('htmlsrc', 'HTML 소스 보기', { icon: '&lt;/&gt;' }) : '')
@@ -1010,6 +1080,7 @@ function msgMenu(at, m, ctx = {}) {
     if (x === 'copy') navigator.clipboard.writeText(ctx.sel).then(() => toast('복사했습니다.'), () => toast('복사하지 못했습니다.'));
     else if (x === 'copylink') navigator.clipboard.writeText(ctx.href).then(() => toast('링크 주소를 복사했습니다.'), () => toast('복사하지 못했습니다.'));
     else if (x === 'print1') printThread(m);
+    else if (x === 'bodydark') toggleBodyDark(m, $(`#reader .msg[data-mid="${CSS.escape(m.id)}"]`));
     else if (x === 'orig') window.open(gmailWebUrl(m), '_blank');
     else if (x === 'src') showOriginal(m);
     else if (x === 'htmlsrc') showHtmlSource(m);
@@ -1953,6 +2024,7 @@ async function openMenu(anchor) {
     ${mi('img', `${state.showImages ? '☑' : '☐'} 메일 속 외부 그림 바로 표시`)}
     ${mi('notif', `${notif.on && notifSupported() && Notification.permission === 'granted' ? '☑' : '☐'} 새 메일 알림 (받은편지함)`)}
     <hr>
+    ${mi('bodydark', `${pref.get('bodyDark', true) ? '☑' : '☐'} 다크 모드에서 메일 본문도 어둡게`, { icon: '🌙' })}
     ${mi('cpmode', `${pref.get('cpMode', 'popup') === 'popup' ? '☑' : '☐'} 메일 쓰기는 별도 창으로 (끄면 읽기 영역 안에서)`, { icon: '🗗' })}
     ${mi('sig', '서명 만들기·고치기', { icon: '✍' })}
     ${mi('acc', '계정 설정 (이름·색·순서)', { icon: '👤' })}
@@ -1982,6 +2054,7 @@ async function openMenu(anchor) {
     if (k === 'prefetch') { bg.ranOnce = false; runPrefetch(); }
     if (k === 'wipe' && confirm('이 기기에 저장한 메일 사본을 모두 지울까요?\n(Gmail 서버의 메일은 그대로이며, 다시 미리 받습니다)')) { await cache.clearAll(); toast('기기 저장본을 지웠습니다.'); }
     if (k === 'install') doInstall();
+    if (k === 'bodydark') { const v = !pref.get('bodyDark', true); pref.set('bodyDark', v); if (state.thread) state.thread.bodyLight = new Set(); refillBodies(); toast(v ? '다크 모드에서 메일 본문도 어둡게 봅니다.' : '메일 본문은 항상 원래 색(흰 종이)으로 봅니다.'); }
     if (k === 'cpmode') { const v = pref.get('cpMode', 'popup') === 'popup' ? 'inline' : 'popup'; pref.set('cpMode', v); syncAltBtns(); toast(v === 'popup' ? '메일 쓰기를 별도 창으로 엽니다.' : '메일 쓰기를 읽기 영역 안에서 엽니다.'); }
     if (k === 'reload') reloadApp();
     if (k === 'autostart') { await DESK.setAutoStart(!deskInfo.autoStart); toast(!deskInfo.autoStart ? 'Windows를 시작할 때 YB-Mail이 트레이에서 자동 실행됩니다.' : '자동 실행을 껐습니다.'); }
@@ -1989,7 +2062,7 @@ async function openMenu(anchor) {
     if (k === 'update') navigator.serviceWorker?.getRegistration().then((r) => r?.update()).then(() => toast('확인했습니다. 새 버전이 있으면 안내가 뜹니다.'));
   });
   const p = $('#pop');
-  const s = $('#m-theme', p); s.value = getTheme(); s.onchange = () => { setTheme(s.value); syncThemeIcon(); };
+  const s = $('#m-theme', p); s.value = getTheme(); s.onchange = () => { setTheme(s.value); syncThemeIcon(); refillBodies(); };
   const u = $('#m-undo', p); u.value = String(state.undoSec); u.onchange = () => { state.undoSec = Number(u.value); pref.set('undoSec', state.undoSec); };
   const pr = $('#m-pre', p); pr.value = String(state.prefetchN); pr.onchange = () => { state.prefetchN = Number(pr.value); pref.set('prefetchN', state.prefetchN); if (state.prefetchN) { bg.ranOnce = false; runPrefetch(); } };
 }
@@ -2399,9 +2472,9 @@ function bind() {
   $('#read-wrap').addEventListener('wheel', onZoomWheel, { passive: false });
   setZoom(state.zoom);
   $('#btn-print').onclick = () => printThread();
-  $('#btn-theme').onclick = () => { setTheme(isDark() ? 'light' : 'dark'); syncThemeIcon(); };
+  $('#btn-theme').onclick = () => { setTheme(isDark() ? 'light' : 'dark'); syncThemeIcon(); refillBodies(); };
   syncThemeIcon();
-  try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', syncThemeIcon); } catch { /* 무시 */ }
+  try { matchMedia('(prefers-color-scheme: dark)').addEventListener('change', () => { syncThemeIcon(); refillBodies(); }); } catch { /* 무시 */ }
   $('#btn-install').onclick = $('#btn-install2').onclick = () => doInstall();
   $('#notif-yes').onclick = () => enableNotif();
   $('#notif-no').onclick = () => { pref.set('notifLater', true); syncNotifAsk(); };
@@ -2483,6 +2556,7 @@ function bind() {
     const ma = e.target.closest('[data-mact]');
     if (ma && m) {
       if (ma.dataset.mact === 'trash1' || ma.dataset.mact === 'untrash1') { trashOne(m, ma.dataset.mact === 'untrash1'); return; }
+      if (ma.dataset.mact === 'bodydark') { toggleBodyDark(m, msgEl); return; }
       if (ma.dataset.mact === 'reply') openCompose({ mode: 'reply', msg: m });
       else msgMenu(ma, m);
       return;
