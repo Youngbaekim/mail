@@ -686,3 +686,44 @@ small.al { color: var(--ok); margin-left: 4px; } small.mis { color: var(--warn);
 .tr-eng-tag { font-weight: 400; }
 .ai-form label small { font-weight: 400; font-size: 11.5px; }
 .ai-need { color: var(--warn) !important; font-weight: 700; }
+
+/* ───── 그라데이션 알약 단추 (목록 빠른 동작·읽기 상단) ───── */
+:root { --gp-a: #3d8fe6; --gp-b: #47c4ec; --gp-shadow: 0 2px 8px rgba(61,143,230,.35), inset 0 1px 0 rgba(255,255,255,.35); }
+.gpill, .i-acts { display: inline-flex; align-items: center; gap: 1px; padding: 3px; border-radius: 999px;
+  background: linear-gradient(135deg, var(--gp-a), var(--gp-b)); border: 1px solid rgba(255,255,255,.55); box-shadow: var(--gp-shadow); flex: none; }
+.gpill button, .i-acts button { display: inline-grid; place-items: center; color: #fff; border: 0; background: transparent; border-radius: 999px; transition: background .12s; }
+.gpill button svg, .i-acts button svg { display: block; filter: drop-shadow(0 1px 0 rgba(0,0,0,.12)); }
+.gpill button:not(:disabled):hover, .i-acts button:hover { background: rgba(255,255,255,.22); }
+.gpill button:not(:disabled):active, .i-acts button:active { background: rgba(255,255,255,.32); }
+.gpill button[hidden] { display: none; }
+.gpill .icon-btn { width: 32px; height: 30px; }
+.gpill .icon-btn:not(:disabled):hover { background: rgba(255,255,255,.22); }
+.gpill:has(button:disabled):not(:has(button:not(:disabled))) { filter: grayscale(.55); opacity: .55; box-shadow: none; }
+.gpill button:disabled { cursor: default; }
+.gp-text .txt-btn { display: inline-flex; align-items: center; gap: 5px; height: 30px; padding: 0 11px; border: 0; background: transparent; color: #fff; font-weight: 700; font-size: 13px; }
+.gp-text .txt-btn svg { width: 16px; height: 16px; }
+.gp-text .txt-btn:not(:disabled):hover { background: rgba(255,255,255,.22); color: #fff; border: 0; }
+.gp-text .txt-btn + .txt-btn { margin-left: 0; position: relative; }
+.gp-text .txt-btn + .txt-btn::before { content: ''; position: absolute; left: 0; top: 8px; bottom: 8px; width: 1px; background: rgba(255,255,255,.45); }
+.read-head .gpill + .gpill, .read-head .gpill + .zoom, .read-head .zoom + .gpill, .read-head .fs-chip + .gpill { margin-left: 8px; }
+.read-head .icon-btn[data-act='star'].on { color: #ffe27a; }
+.read-head .icon-btn[data-act='star'].on svg { filter: drop-shadow(0 0 3px rgba(255,210,80,.7)); }
+/* 확대·축소: 같은 색 계열의 옅은 알약 */
+.gpill-soft { padding: 2px 6px; border-radius: 999px; background: linear-gradient(135deg, rgba(61,143,230,.12), rgba(71,196,236,.14)); border: 1px solid rgba(61,143,230,.28); }
+.gpill-soft .zm-b, .gpill-soft .zm-v { color: var(--gp-a); }
+.gpill-soft input[type='range'] { accent-color: var(--gp-a); }
+/* 목록 위 빠른 동작 */
+.i-acts { position: absolute; right: 10px; top: 50%; transform: translateY(-50%); display: none; }
+.i-acts button { width: 32px; height: 28px; }
+@media (hover: hover) { .item:hover .i-acts { display: inline-flex; } }
+@media (prefers-color-scheme: dark) { :root { --gp-a: #2f7fd6; --gp-b: #36aee0; --gp-shadow: 0 2px 10px rgba(30,110,200,.45), inset 0 1px 0 rgba(255,255,255,.25); } .gpill, .i-acts { border-color: rgba(255,255,255,.28); } }
+/* 첨부 확장자 배지 */
+.fbadge { position: relative; display: inline-block; width: 24px; height: 27px; flex: none; color: var(--fc); line-height: 0; }
+.fbadge svg { display: block; }
+.fbadge b { position: absolute; left: -3px; bottom: 3px; min-width: 22px; padding: 1.5px 3px; border-radius: 3px; background: var(--fc); color: #fff; font: 800 8.5px/1 'Pretendard', 'Malgun Gothic', sans-serif; letter-spacing: .2px; text-align: center; box-shadow: 0 1px 2px rgba(0,0,0,.18); }
+.att .a-ic { font-size: 0; display: inline-flex; }
+.m-quick button { display: inline-grid; place-items: center; color: var(--soft); }
+.m-quick button:hover { color: var(--gp-a); }
+.m-quick button svg { width: 17px; height: 17px; }
+.m-quick .mq-txt { width: auto; padding: 0 10px; border-radius: 999px !important; border: 0 !important; color: #fff; font-weight: 700; font-size: 12.5px; background: linear-gradient(135deg, var(--gp-a), var(--gp-b)); box-shadow: var(--gp-shadow); }
+.m-quick .mq-txt:hover { color: #fff; filter: brightness(1.06); background: linear-gradient(135deg, var(--gp-a), var(--gp-b)); }

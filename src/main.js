@@ -38,6 +38,33 @@ const ICONS = {
   TRASH: svgI('M3.5 6.5h17M9 6.5V4.8A1.3 1.3 0 0 1 10.3 3.5h3.4A1.3 1.3 0 0 1 15 4.8v1.7m3.5 0-.8 12.1A2 2 0 0 1 15.7 20.5H8.3a2 2 0 0 1-2-1.9L5.5 6.5m4.5 4.5v5.5m4-5.5v5.5'),
   LABEL: svgI('M20.4 13.6 13.6 20.4a1.9 1.9 0 0 1-2.7 0L3.5 13V3.5H13l7.4 7.4a1.9 1.9 0 0 1 0 2.7Z', '<circle cx="8" cy="8" r="1.4" fill="currentColor" stroke="none"/>'),
 };
+Object.assign(ICONS, {
+  REPLY: svgI('M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11'),
+  REPLYALL: svgI('M7.5 14 2.5 9l5-5M12 14 7 9l5-5M7 9h9.5a5 5 0 0 1 0 10H14'),
+  FORWARD: svgI('m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13'),
+  MAIL: svgI('m3.5 7.5 8.5 6 8.5-6', '<rect x="3" y="5" width="18" height="14" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.75"/>'),
+  MAILOPEN: svgI('M3 10.2 12 4l9 6.2V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Zm0 0 9 6 9-6'),
+  RESTORE: svgI('M3.5 12a8.5 8.5 0 1 0 2.6-6.1L3.5 8.5M3.5 3.5v5h5'),
+  PRINT: svgI('M6.5 9V3.5h11V9M6.5 17.5h-2a1.5 1.5 0 0 1-1.5-1.5v-5.5A1.5 1.5 0 0 1 4.5 9h15a1.5 1.5 0 0 1 1.5 1.5V16a1.5 1.5 0 0 1-1.5 1.5h-2M6.5 14h11v6.5h-11Z'),
+  SUN: svgI('M12 2.5v2M12 19.5v2M4.6 4.6l1.4 1.4M18 18l1.4 1.4M2.5 12h2M19.5 12h2M4.6 19.4 6 18M18 6l1.4-1.4', '<circle cx="12" cy="12" r="4" fill="none" stroke="currentColor" stroke-width="1.75"/>'),
+  MOON: svgI('M20.5 14.5A8.5 8.5 0 1 1 9.5 3.5a7 7 0 0 0 11 11Z'),
+  STARFILL: svgI('m12 3.5 2.6 5.3 5.9.9-4.25 4.1 1 5.85L12 16.9l-5.25 2.75 1-5.85L3.5 9.7l5.9-.9Z').replace('fill="none"', 'fill="currentColor"'),
+});
+/* 첨부 아이콘: 종이 모양 + 확장자 배지 (HWP·PDF·XLS…) */
+const EXT_STYLE = [
+  [/^hwpx?$|^hwt$/, 'HWP', '#1f6fd1'], [/^pdf$/, 'PDF', '#e0443e'], [/^xlsx?$|^xlsm$|^csv$/, 'XLS', '#1e8e4e'],
+  [/^docx?$|^rtf$|^odt$/, 'DOC', '#2f5bb7'], [/^pptx?$|^ppsx?$/, 'PPT', '#d9632b'], [/^zip$|^7z$|^rar$|^alz$|^egg$/, 'ZIP', '#8a6d3b'],
+  [/^jpe?g$/, 'JPG', '#8b5cf6'], [/^png$/, 'PNG', '#8b5cf6'], [/^gif$|^webp$|^bmp$|^heic$/, 'IMG', '#8b5cf6'],
+  [/^txt$|^md$/, 'TXT', '#64748b'], [/^mp4$|^mov$|^avi$|^wmv$/, 'VID', '#db2777'], [/^mp3$|^wav$|^m4a$/, 'AUD', '#0891b2'],
+];
+function fileIcon(type = '', name = '') {
+  let ext = (/\.([a-z0-9]{1,6})$/i.exec(name) || [])[1]?.toLowerCase() || '';
+  if (!ext) ext = /pdf/.test(type) ? 'pdf' : /^image\//.test(type) ? (type.split('/')[1] || 'img') : /zip/.test(type) ? 'zip' : '';
+  const hit = EXT_STYLE.find(([re]) => re.test(ext));
+  const label = hit ? hit[1] : (ext ? ext.slice(0, 4).toUpperCase() : 'FILE');
+  const color = hit ? hit[2] : '#64748b';
+  return `<span class="fbadge" style="--fc:${color}"><svg viewBox="0 0 24 28" width="22" height="26" aria-hidden="true"><path d="M5 1.5h9.5L20 7v18a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 25V3A1.5 1.5 0 0 1 5.5 1.5Z" fill="var(--pane)" stroke="currentColor" stroke-width="1.4"/><path d="M14.5 1.5V7H20" fill="none" stroke="currentColor" stroke-width="1.4"/></svg><b>${esc(label)}</b></span>`;
+}
 const CHEV = '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
 const FOLDERS = {
   INBOX: ['받은편지함', ICONS.INBOX],
@@ -130,7 +157,6 @@ function dayGroup(ms) {
   return `${d.getFullYear()}년 ${d.getMonth() + 1}월`;
 }
 const sizeText = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)}MB` : n >= 1024 ? `${Math.round(n / 1024)}KB` : `${n}B`);
-const fileIcon = (t, n = '') => (/^image\//.test(t) ? '🖼' : /pdf/.test(t) || /\.pdf$/i.test(n) ? '📕' : /sheet|excel|\.xlsx?$/i.test(t + n) ? '📗' : /word|\.docx?$|\.hwpx?$/i.test(t + n) ? '📘' : /presentation|powerpoint|\.pptx?$/i.test(t + n) ? '📙' : /zip|compressed/.test(t) ? '🗜' : '📄');
 const initial = (from) => { const a = parseAddrList(from)[0]; const s = (a?.name || a?.email || '?').replace(/["']/g, '').trim(); return s.slice(0, 1).toUpperCase(); };
 const isMine = (from) => { const a = parseAddrList(from)[0]; return !!a && accs().some((x) => x.email === a.email.toLowerCase()); };
 // 새 창 아이콘 (겹친 창)
@@ -266,7 +292,7 @@ async function selectFolder(scope, label) {
   const seq = ++state.loadSeq;
   const cached = !srch.isActive(state.search) ? await cache.getList(folderKey()) : null;
   if (seq !== state.loadSeq) return;
-  state.items = (cached || []).filter((t) => accs().some((a) => a.email === t.account));
+  state.items = (cached || []).filter((t) => accs().some((a) => a.email === t.account)).filter(notBuried);
   state.pages = {};
   renderList();
   loadList({ silent: state.items.length > 0 });
@@ -380,9 +406,9 @@ function renderList() {
         <div class="i-snip">${esc(t.snippet)}</div>
       </div>
       <div class="i-acts">
-        ${state.folder.label === 'INBOX' ? '<button data-iact="archive" title="보관">🗄</button>' : ''}
-        <button data-iact="${trash ? 'untrash' : 'trash'}" title="${trash ? '복원' : '삭제'}">${trash ? '♻' : '🗑'}</button>
-        <button data-iact="${t.unread ? 'read' : 'unread'}" title="${t.unread ? '읽음으로' : '읽지 않음으로'}">✉</button>
+        ${state.folder.label === 'INBOX' ? `<button data-iact="archive" title="보관">${ICONS.ALL}</button>` : ''}
+        <button data-iact="${trash ? 'untrash' : 'trash'}" title="${trash ? '복원' : '삭제'}">${trash ? ICONS.RESTORE : ICONS.TRASH}</button>
+        <button data-iact="${t.unread ? 'read' : 'unread'}" title="${t.unread ? '읽음으로' : '읽지 않음으로'}">${t.unread ? ICONS.MAILOPEN : ICONS.MAIL}</button>
       </div>
     </li>`;
   }
@@ -446,7 +472,7 @@ async function loadList({ append = false, silent = false } = {}) {
   state.searchInfo = searching ? { local: localHits.length } : null;
   // '안읽음'만 보기: 지금 읽고 있는 메일은 읽음 처리돼도 목록에서 빼지 않음
   if (state.search.unread && state.sel && !keep.some((t) => t.key === state.sel)) { const cur = state.items.find((t) => t.key === state.sel); if (cur) keep.push(cur); }
-  const uniq = new Map(keep.map((t) => [t.key, t]));
+  const uniq = new Map(keep.filter(notBuried).map((t) => [t.key, t]));
   state.items = [...uniq.values()].sort((a, b) => b.date - a.date);
   state.pages = pages;
   for (const k of [...state.checked]) if (!uniq.has(k)) state.checked.delete(k);
@@ -525,9 +551,9 @@ function setReadButtons() {
   $$('.read-head [data-act]').forEach((b) => (b.disabled = !on));
   const star = $('.read-head [data-act="star"]');
   star.classList.toggle('on', !!t?.starred);
-  star.textContent = t?.starred ? '★' : '☆';
+  star.innerHTML = t?.starred ? ICONS.STARFILL : ICONS.STARRED;
   const tr = $('.read-head [data-act="trash"]');
-  tr.textContent = state.folder.label === 'TRASH' ? '♻' : '🗑';
+  tr.innerHTML = state.folder.label === 'TRASH' ? ICONS.RESTORE : ICONS.TRASH;
   tr.title = state.folder.label === 'TRASH' ? '휴지통에서 복원' : '삭제 (Del) — 휴지통으로';
   $('.read-head [data-act="archive"]').hidden = state.folder.label !== 'INBOX';
   $('#btn-print').disabled = !on;
@@ -588,7 +614,7 @@ function renderReader() {
           <div class="m-snip">${files.length ? '📎 ' : ''}${esc(m.snippet)}</div>
         </div>
         <div class="m-date">${longDate(m.date)}</div>
-        <div class="m-quick"><button class="mq-dark" data-mact="bodydark"${isDark() ? '' : ' hidden'} title="본문 밝게·어둡게">${msgDark(m) ? '☀' : '🌙'}</button><button class="mq-txt" data-mact="reply" title="이 메일에 답장">답장</button><button data-mact="${inTrash ? 'untrash1' : 'trash1'}" title="${inTrash ? '이 메일만 복원' : '이 메일만 삭제 (대화의 다른 메일은 그대로)'}">${inTrash ? '♻' : '🗑'}</button><button data-mact="more" title="더 보기">⋯</button></div>
+        <div class="m-quick"><button class="mq-dark" data-mact="bodydark"${isDark() ? '' : ' hidden'} title="본문 밝게·어둡게">${msgDark(m) ? ICONS.SUN : ICONS.MOON}</button><button class="mq-txt" data-mact="reply" title="이 메일에 답장">답장</button><button data-mact="${inTrash ? 'untrash1' : 'trash1'}" title="${inTrash ? '이 메일만 복원' : '이 메일만 삭제 (대화의 다른 메일은 그대로)'}">${inTrash ? ICONS.RESTORE : ICONS.TRASH}</button><button data-mact="more" title="더 보기">⋯</button></div>
       </div>
       ${rc.box}
       <div class="m-body">
@@ -739,7 +765,7 @@ function syncBodyDarkBtns() {
     b.hidden = !on && !isDark();
     const m = state.thread?.messages.find((x) => x.id === el.dataset.mid);
     const dark = m && msgDark(m);
-    b.textContent = dark ? '☀' : '🌙';
+    b.innerHTML = dark ? ICONS.SUN : ICONS.MOON;
     b.title = dark ? '이 메일 본문을 원래 색(흰 종이)으로 보기' : '이 메일 본문도 어둡게 보기';
   });
 }
@@ -837,6 +863,20 @@ const LABEL_OPS = {
 const REVERSE = { archive: 'unarchive', trash: 'untrash', untrash: 'trash', spam: 'notspam', notspam: 'spam', read: 'unread', unread: 'read', star: 'unstar', unstar: 'star' };
 LABEL_OPS.unarchive = [['INBOX'], []];
 
+/* 방금 옮긴(삭제·보관·스팸) 대화 기억 — Gmail 목록은 변경 직후 몇 초~몇 분간 옛 결과를 돌려줄 수 있어,
+   그 사이 새로 고침이 와도 다시 나타나지 않게 함. 그 뒤 새 메일이 붙은 대화는 정상 표시 */
+const TOMB_KINDS = new Set(['trash', 'untrash', 'archive', 'spam', 'notspam']);
+const TOMB_MS = 10 * 60_000;
+const tomb = new Map(); // key → { kind, at, date }
+function buryItems(kind, list) { if (TOMB_KINDS.has(kind)) for (const t of list) tomb.set(t.key, { kind, at: Date.now(), date: t.date }); }
+function unbury(list) { for (const t of list) tomb.delete(t.key); }
+function notBuried(t) {
+  const b = tomb.get(t.key);
+  if (!b) return true;
+  if (Date.now() - b.at > TOMB_MS || t.date > b.date) { tomb.delete(t.key); return true; }
+  return !leavesFolder(b.kind, t);
+}
+
 function leavesFolder(kind, t) {
   const L = state.folder.label;
   if (kind === 'trash') return L !== 'TRASH';
@@ -867,6 +907,7 @@ async function actOn(kind, items, { quiet = false, undo = true, keep = false } =
     if (kind.startsWith('label:') && !t.labelIds.includes(kind.slice(6))) t.labelIds.push(kind.slice(6));
   }
   const leaving = keep ? [] : items.filter((t) => leavesFolder(kind, t));
+  buryItems(kind, items);
   if (leaving.length) dropItems(leaving);
   else { renderList(); if (state.sel && items.some((t) => t.key === state.sel)) setReadButtons(); }
   renderSide();
@@ -906,6 +947,7 @@ async function undoAct(kind, snapshot) {
   } catch (e) { fail(e, 'undo'); }
 }
 function restoreItems(snapshot) {
+  unbury(snapshot.map((x) => x.t));
   for (const s of snapshot.sort((a, b) => a.idx - b.idx)) {
     Object.assign(s.t, { unread: s.unread, starred: s.starred, labelIds: s.labels });
     if (!state.items.includes(s.t)) state.items.splice(Math.max(0, Math.min(s.idx, state.items.length)), 0, s.t);
@@ -916,6 +958,7 @@ function dropItems(list) {
   const keys = new Set(list.map((t) => t.key));
   const firstIdx = state.items.findIndex((t) => keys.has(t.key));
   state.items = state.items.filter((t) => !keys.has(t.key));
+  if (!srch.isActive(state.search)) cache.putList(folderKey(), state.items); // 저장본 목록에서도 바로 빼기
   for (const k of keys) state.checked.delete(k);
   if (state.sel && keys.has(state.sel)) {
     const next = state.items[firstIdx] || state.items[firstIdx - 1];
@@ -1309,7 +1352,7 @@ const inCompose = (t) => cp.open && !$('#compose').hidden && ($('#compose').cont
 function syncThemeIcon() {
   const b = $('#btn-theme');
   const dark = isDark();
-  b.textContent = dark ? '☀️' : '🌙';
+  b.innerHTML = dark ? ICONS.SUN : ICONS.MOON;
   b.title = dark ? '밝게 보기로 전환' : '어둡게 보기로 전환';
 }
 
@@ -2609,6 +2652,7 @@ function extendSel(d) {
 
 /* ───────── 이벤트 연결 ───────── */
 function bind() {
+  $$('i[data-ic]').forEach((i) => { if (ICONS[i.dataset.ic]) i.outerHTML = ICONS[i.dataset.ic]; });
   document.addEventListener('keydown', onKey);
   try { let w0 = 0; new ResizeObserver(([e]) => { const w = Math.round(e.contentRect.width); if (w !== w0) { w0 = w; fitRcpt(); } }).observe($('#reader')); } catch { /* 무시 */ }
   applyWidths();
