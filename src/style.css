@@ -655,3 +655,34 @@ small.al { color: var(--ok); margin-left: 4px; } small.mis { color: var(--warn);
 .m-frame.dark { background: #1f2328; }
 .m-quick .mq-dark { font-size: 14px; }
 .m-quick .mq-dark[hidden] { display: none; }
+/* AI 번역 */
+.tr-note { margin: 0 0 8px; padding: 6px 10px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 12.5px; display: flex; gap: 8px; align-items: center; }
+.tr-note.off { background: var(--side); color: var(--soft); }
+.tr-note.busy { opacity: .85; }
+.tr-note button { text-decoration: underline; font-weight: 700; color: inherit; }
+.fmt-tr { width: auto !important; padding: 0 8px !important; font-size: 12.5px; white-space: nowrap; }
+.modal-tr .modal-card { width: min(640px, 100%); }
+.modal-trw .modal-card { width: min(980px, 100%); }
+.tr-src { max-height: 160px; overflow: auto; padding: 8px 10px; border-radius: 8px; background: var(--side); color: var(--soft); font-size: 13px; margin-bottom: 10px; }
+.tr-out { min-height: 60px; max-height: 50vh; overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-size: 14px; line-height: 1.6; margin-bottom: 12px; }
+.tr-err { color: var(--danger); }
+.tr-opts { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; font-size: 13px; }
+.tr-opts label { display: inline-flex; gap: 6px; align-items: center; }
+.tr-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 10px; }
+.tr-h { font-size: 12.5px; font-weight: 700; color: var(--soft); margin-bottom: 4px; }
+.tr-h small { font-weight: 400; }
+.tr-pane { height: min(52vh, 460px); overflow: auto; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; font-family: 'Malgun Gothic','맑은 고딕',sans-serif; font-size: 14.5px; line-height: 1.6; }
+.tr-pane.src { background: var(--side); }
+.tr-pane.out:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+.tr-ph { color: var(--soft); font-size: 13px; }
+.ai-form { display: grid; gap: 10px; margin: 6px 0 4px; font-size: 13px; }
+.ai-form label { display: grid; gap: 4px; font-weight: 600; color: var(--soft); }
+.ai-form .inp { padding: 7px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--pane); color: var(--ink); font: inherit; }
+@media (max-width: 760px) { .tr-cols { grid-template-columns: 1fr; } }
+.tr-note .sp { flex: 1; }
+.tr-note button + button { margin-left: 6px; }
+.tr-eng { font-size: 11.5px; font-weight: 700; color: var(--soft); margin-bottom: 4px; }
+.tr-tone.dim { opacity: .45; }
+.tr-eng-tag { font-weight: 400; }
+.ai-form label small { font-weight: 400; font-size: 11.5px; }
+.ai-need { color: var(--warn) !important; font-weight: 700; }

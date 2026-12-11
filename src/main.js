@@ -6,6 +6,7 @@ import * as gm from './gmail.js';
 import * as people from './people.js';
 import * as cache from './cache.js';
 import * as srch from './search.js';
+import * as ai from './ai.js';
 import { setupEditor, extractInline, toolbarHtml, paletteHtml, format, activeEditor, sanitize } from './editor.js';
 import { buildRaw, parseAddrList, validEmail, escHtml, textToHtml, htmlToText, b64ToBytes } from './mime.js';
 import { ACCOUNT_COLORS, PEOPLE_SCOPES } from './config.js';
@@ -593,6 +594,7 @@ function renderReader() {
       <div class="m-body">
         ${files.length ? `<div class="atts atts-top">${files.map((x) => attChip(m, x)).join('')}${files.length > 1 ? `<button class="btn-ghost btn-sm att-all" data-attall title="모든 첨부를 고른 폴더에 저장">⬇ 모두 받기 (${files.length})</button>` : ''}</div>` : ''}
         <div class="m-imgnote"></div>
+        <div class="m-trnote"></div>
         <div class="m-frame-wrap">
           <i class="zh zh-l" data-zh="-1" title="끌어서 메일 창 전체 확대·축소 (두 번 누르면 원래 크기)"></i>
           <iframe class="m-frame" sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" title="메일 본문"></iframe>
@@ -761,6 +763,8 @@ async function fillBody(el, showImages = state.showImages) {
     const dk = msgDark(m);
     frame.classList.toggle('dark', dk);
     if (dk) { try { darkenDoc(doc); } catch (er) { console.warn('[YB-Mail] 본문 다크', er); } }
+    applyTrans(m, doc);
+    renderTrNote(el, m);
     fit();
     doc.addEventListener('wheel', onZoomWheel, { passive: false });
     doc.addEventListener('pointerdown', () => { if (!$('#pop').hidden) closePop(); });
@@ -1057,6 +1061,174 @@ async function printThread(only = null) {
   setTimeout(() => f.remove(), 60_000);
 }
 
+/* ───────── 번역 (받은 메일) — 기본 Google, 마음에 안 들면 AI로 다시. 글 조각만 바꿔 서식 그대로 ───────── */
+function textNodes(doc) {
+  const out = [];
+  const w = doc.createTreeWalker(doc.body, NodeFilter.SHOW_TEXT, { acceptNode: (n) => (/^(SCRIPT|STYLE|NOSCRIPT|TITLE)$/i.test(n.parentNode?.nodeName || '') || !n.nodeValue.trim() ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT) });
+  while (w.nextNode()) out.push(w.currentNode);
+  return out;
+}
+const trOf = (m) => state.thread?.trans?.get(m.id);
+const trOn = (m) => !!state.thread?.transOn?.has(m.id);
+function applyTrans(m, doc) {
+  const t = trOf(m);
+  if (!t || !trOn(m)) return;
+  const nodes = textNodes(doc);
+  if (nodes.length !== t.parts.length) return;
+  nodes.forEach((n, i) => { n.nodeValue = t.parts[i]; });
+}
+function renderTrNote(el, m, busy = '') {
+  const box = el?.querySelector('.m-trnote'); if (!box) return;
+  const t = trOf(m);
+  if (busy) { box.innerHTML = `<p class="tr-note busy">🌐 ${esc(busy)}</p>`; return; }
+  const other = t && (t.engine === 'ai' ? '<button data-tr="google">Google 번역으로</button>' : '<button data-tr="ai">AI로 다시 번역</button>');
+  box.innerHTML = t && trOn(m) ? `<p class="tr-note">🌐 ${ai.engineName(t.engine)} (${esc(ai.langName(t.target))}) — 서식은 원문 그대로 <span class="sp"></span><button data-tr="orig">원문 보기</button>${other}</p>`
+    : t ? `<p class="tr-note off">원문 표시 중 <span class="sp"></span><button data-tr="show">번역 보기</button></p>` : '';
+}
+function msgEl(m) { return $(`#reader .msg[data-mid="${CSS.escape(m.id)}"]`); }
+const trTarget = (text) => (ai.looksKorean(text) ? (ai.cfg().writeLang === 'ko' ? 'en' : ai.cfg().writeLang) : ai.cfg().readLang);
+/** 받은 메일 번역 — engine 생략 시 기본 엔진(Google) */
+async function translateMsg(m, engine = null) {
+  const el = msgEl(m); const th = state.thread; if (!el || !th) return;
+  th.trans = th.trans || new Map(); th.transOn = th.transOn || new Set();
+  const cached = trOf(m);
+  engine = engine || cached?.engine || ai.defaultEngine();
+  if (cached && cached.engine === engine) { th.transOn.add(m.id); fillBody(el); return; }
+  if (!ai.engineReady(engine)) { openAiSettings(engine); return; }
+  if (el.classList.contains('collapsed')) { el.classList.remove('collapsed'); await fillBody(el); await new Promise((r) => setTimeout(r, 300)); }
+  // 번역이 보이는 중이면 원문으로 되돌린 뒤 글 조각을 읽음
+  if (trOn(m)) { th.transOn.delete(m.id); await fillBody(el); await new Promise((r) => setTimeout(r, 300)); }
+  const doc = el.querySelector('.m-frame')?.contentDocument; if (!doc?.body) return;
+  const parts = textNodes(doc).map((n) => n.nodeValue);
+  if (!parts.length) { toast('번역할 글이 없습니다.'); return; }
+  const target = cached?.target || trTarget(parts.join(' '));
+  const label = `${ai.engineName(engine)}: ${ai.langName(target)}로 번역하는 중…`;
+  renderTrNote(el, m, label);
+  try {
+    const out = await ai.translatePartsBy(engine, parts, target, (p) => renderTrNote(el, m, `${label} ${Math.round(p * 100)}%`));
+    th.trans.set(m.id, { engine, target, parts: out });
+    th.transOn.add(m.id);
+    fillBody(el);
+  } catch (e) { renderTrNote(el, m); toast(e.message || String(e), 8000); }
+}
+function showTransOrig(m, on) {
+  const th = state.thread; if (!th) return;
+  th.transOn = th.transOn || new Set();
+  on ? th.transOn.add(m.id) : th.transOn.delete(m.id);
+  const el = msgEl(m); if (el) fillBody(el);
+}
+async function translateSelection(text) {
+  const target = trTarget(text);
+  let engine = ai.defaultEngine();
+  if (!ai.engineReady(engine)) { openAiSettings(engine); return; }
+  const w = modal(`<h3>🌐 선택 부분 번역 <small>→ ${esc(ai.langName(target))}</small></h3>
+    <div class="tr-src">${esc(text).replace(/\n/g, '<br>')}</div>
+    <div class="tr-out"></div>
+    <div class="modal-foot"><button class="btn-ghost" data-other></button><button class="btn-ghost" data-copy disabled>번역 복사</button><button class="btn-primary" data-close>닫기</button></div>`);
+  w.classList.add('modal-tr');
+  w.addEventListener('click', (e) => { if (e.target === w || e.target.closest('[data-close]')) w.remove(); });
+  let out = '';
+  const run = async () => {
+    const box = w.querySelector('.tr-out'), c = w.querySelector('[data-copy]'), o = w.querySelector('[data-other]');
+    box.innerHTML = `<span class="tr-ph">${ai.engineName(engine)}로 번역하는 중…</span>`; c.disabled = true; o.hidden = true;
+    try {
+      out = await ai.translateTextBy(engine, text, target);
+      box.innerHTML = `<div class="tr-eng">${ai.engineName(engine)}</div>${esc(out).replace(/\n/g, '<br>')}`;
+      c.disabled = false;
+    } catch (e) { box.innerHTML = `<span class="tr-err">${esc(e.message || String(e))}</span>`; }
+    o.hidden = false; o.textContent = engine === 'ai' ? 'Google 번역으로' : 'AI로 다시 번역';
+  };
+  w.querySelector('[data-copy]').onclick = () => navigator.clipboard.writeText(out).then(() => toast('번역을 복사했습니다.'), () => toast('복사하지 못했습니다.'));
+  w.querySelector('[data-other]').onclick = () => { const next = engine === 'ai' ? 'google' : 'ai'; if (!ai.engineReady(next)) { openAiSettings(next); return; } engine = next; run(); };
+  run();
+}
+
+/* ───────── 번역 (쓰는 메일) — 나란히 확인 후 본문에 넣기 ───────── */
+async function openComposeTranslate() {
+  const ed = $('#cp-editor');
+  if (!ed.textContent.trim()) { toast('번역할 내용을 먼저 쓰세요.'); return; }
+  const c = ai.cfg();
+  const eng0 = ai.defaultEngine();
+  if (!ai.engineReady(eng0)) { openAiSettings(eng0); return; }
+  const orig = ed.innerHTML;
+  const w = modal(`<h3>🌐 쓰는 메일 번역</h3>
+    <div class="tr-opts">
+      <label>번역 <select class="sel" id="tr-eng">${ai.ENGINES.map(([k, v]) => `<option value="${k}"${k === eng0 ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label>언어 <select class="sel" id="tr-lang">${ai.LANGS.map(([k, v]) => `<option value="${k}"${k === c.writeLang ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label class="tr-tone">어조 <select class="sel" id="tr-tone">${ai.TONES.map(([k, v]) => `<option value="${k}"${k === c.tone ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      <button class="btn-primary" id="tr-go">번역하기</button>
+      <button class="btn-ghost" id="tr-ai" hidden>AI로 다시 번역</button>
+    </div>
+    <div class="tr-cols">
+      <div><div class="tr-h">원문</div><div class="tr-pane src">${sanitize(orig)}</div></div>
+      <div><div class="tr-h">번역 <small>(바로 고칠 수 있음)</small> <span class="tr-eng-tag"></span></div><div class="tr-pane out" contenteditable="true" spellcheck="false"><p class="tr-ph">[번역하기]를 누르세요. 서명·아래 원문(답장 인용)은 번역하지 않습니다.</p></div></div>
+    </div>
+    <label class="chk-row"><input type="checkbox" id="tr-keep"> 원문도 번역문 아래에 함께 넣기</label>
+    <div class="modal-foot"><button class="btn-ghost" data-close>닫기</button><button class="btn-primary" id="tr-put" disabled>본문에 넣기</button></div>`);
+  w.classList.add('modal-tr', 'modal-trw');
+  w.addEventListener('click', (e) => { if (e.target === w || e.target.closest('[data-close]')) w.remove(); });
+  const out = w.querySelector('.tr-pane.out');
+  const sel = w.querySelector('#tr-eng');
+  const syncTone = () => { w.querySelector('.tr-tone').classList.toggle('dim', sel.value !== 'ai'); w.querySelector('#tr-tone').disabled = sel.value !== 'ai'; };
+  sel.onchange = syncTone; syncTone();
+  const go = async () => {
+    const engine = sel.value, lang = w.querySelector('#tr-lang').value, tone = w.querySelector('#tr-tone').value;
+    if (!ai.engineReady(engine)) { openAiSettings(engine); return; }
+    ai.setCfg({ writeLang: lang, tone });
+    const b = w.querySelector('#tr-go'); b.disabled = true;
+    out.innerHTML = `<p class="tr-ph">${ai.engineName(engine)}로 번역하는 중…</p>`;
+    try {
+      out.innerHTML = sanitize(await ai.translateHtmlBy(engine, orig, lang, tone));
+      w.querySelector('.tr-eng-tag').textContent = `· ${ai.engineName(engine)}${engine === 'ai' ? ` · ${ai.TONES.find((t) => t[0] === tone)?.[1] || ''}` : ''}`;
+      w.querySelector('#tr-put').disabled = false;
+      w.querySelector('#tr-ai').hidden = engine === 'ai';
+    } catch (er) { out.innerHTML = `<p class="tr-err">${esc(er.message || String(er))}</p>`; }
+    b.disabled = false; b.textContent = '다시 번역';
+  };
+  w.querySelector('#tr-go').onclick = go;
+  w.querySelector('#tr-ai').onclick = () => { sel.value = 'ai'; syncTone(); go(); };
+  w.querySelector('#tr-put').onclick = () => {
+    const keep = w.querySelector('#tr-keep').checked;
+    const before = ed.innerHTML;
+    ed.innerHTML = out.innerHTML + (keep ? `<div><br></div><div style="color:#666">──────── 원문 ────────</div>${orig}` : '');
+    ed.dispatchEvent(new Event('input', { bubbles: true }));
+    cp.dirty = true;
+    w.remove();
+    toast('번역문을 본문에 넣었습니다.', 8000, { label: '되돌리기', run: () => { ed.innerHTML = before; ed.dispatchEvent(new Event('input', { bubbles: true })); } });
+  };
+}
+
+/* ───────── 번역 설정 (Google 키 + Claude 키) ───────── */
+function openAiSettings(need = '') {
+  const c = ai.cfg();
+  const w = modal(`<h3>🌐 번역 설정</h3>
+    ${need ? `<p class="modal-tip ai-need">${need === 'ai' ? 'AI 번역(Claude)' : 'Google 번역'} API 키를 먼저 등록하세요.</p>` : ''}
+    <p class="modal-tip">기본은 <b>Google 번역</b>(빠르고 저렴)이고, 결과가 마음에 안 들 때만 <b>AI로 다시 번역</b>합니다. 번역할 때만 그 글이 Google 또는 Anthropic으로 전송되며, 키는 <b>이 기기에만</b> 저장됩니다.</p>
+    <div class="ai-form">
+      <label>Google 번역 API 키 <small>Google Cloud 콘솔 → Cloud Translation API 사용 설정 → 사용자 인증 정보 → API 키</small><input id="g-key" type="password" class="inp" placeholder="AIza…" value="${esc(ai.getGKey())}" autocomplete="off"></label>
+      <label>Claude API 키 (AI 번역) <small>console.anthropic.com → API Keys</small><input id="ai-key" type="password" class="inp" placeholder="sk-ant-…" value="${esc(ai.getKey())}" autocomplete="off"></label>
+      <label>기본 번역<select id="ai-eng" class="sel">${ai.ENGINES.map(([k, v]) => `<option value="${k}"${k === c.engine ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label>받은 메일을 이 언어로<select id="ai-rl" class="sel">${ai.LANGS.map(([k, v]) => `<option value="${k}"${k === c.readLang ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label>AI 모델 — 받은 메일<select id="ai-rm" class="sel">${ai.MODELS.map(([k, v]) => `<option value="${k}"${k === c.readModel ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+      <label>AI 모델 — 쓰는 메일<select id="ai-wm" class="sel">${ai.MODELS.map(([k, v]) => `<option value="${k}"${k === c.writeModel ? ' selected' : ''}>${v}</option>`).join('')}</select></label>
+    </div>
+    <p class="modal-tip ai-msg"></p>
+    <div class="modal-foot"><button class="btn-ghost" id="ai-test">키 확인</button><button class="btn-ghost" data-close>닫기</button><button class="btn-primary" id="ai-save">저장</button></div>`);
+  w.addEventListener('click', (e) => { if (e.target === w || e.target.closest('[data-close]')) w.remove(); });
+  const save = () => {
+    ai.setGKey(w.querySelector('#g-key').value); ai.setKey(w.querySelector('#ai-key').value);
+    ai.setCfg({ engine: w.querySelector('#ai-eng').value, readLang: w.querySelector('#ai-rl').value, readModel: w.querySelector('#ai-rm').value, writeModel: w.querySelector('#ai-wm').value });
+  };
+  w.querySelector('#ai-save').onclick = () => { save(); w.remove(); toast('번역 설정을 저장했습니다.'); };
+  w.querySelector('#ai-test').onclick = async () => {
+    save(); const m = w.querySelector('.ai-msg'); m.textContent = '확인 중…';
+    const res = [];
+    if (ai.hasGKey()) { try { await ai.gTestKey(); res.push('Google ✓'); } catch (e) { res.push(`Google ✗ ${e.message || e}`); } }
+    if (ai.hasKey()) { try { await ai.testKey(); res.push('Claude ✓'); } catch (e) { res.push(`Claude ✗ ${e.message || e}`); } }
+    m.textContent = res.length ? res.join(' · ') : '등록된 키가 없습니다.';
+  };
+}
+
 function toggleBodyDark(m, el) {
   const th = state.thread; if (!th) return;
   th.bodyLight = th.bodyLight || new Set();
@@ -1068,10 +1240,14 @@ function toggleBodyDark(m, el) {
 /* ───────── 메일 카드 메뉴 (⋯ 단추와 본문 오른쪽 클릭 공통) ───────── */
 const safeName = (m) => (m.subject || 'mail').replace(/[\\/:*?"<>|]/g, '_').slice(0, 60);
 function msgMenu(at, m, ctx = {}) {
-  const top = (ctx.sel ? mi('copy', '복사', { icon: '⧉', hint: 'Ctrl+C' }) : '')
+  const top = (ctx.sel ? mi('copy', '복사', { icon: '⧉', hint: 'Ctrl+C' }) + mi('trsel', '선택 부분 번역', { icon: '🌐' }) : '')
     + (ctx.href ? mi('copylink', '링크 주소 복사', { icon: '🔗' }) : '')
     + (ctx.sel || ctx.href ? '<hr>' : '');
+  const t0 = trOf(m);
+  const trItem = (t0 && trOn(m) ? mi('trorig', '번역 끄기 (원문 보기)', { icon: '🌐' }) : mi('trmsg', t0 ? '번역 보기' : '번역', { icon: '🌐' }))
+    + (t0?.engine === 'ai' ? mi('trgoogle', 'Google 번역으로', { icon: '🔤' }) : mi('trai', t0 ? 'AI로 다시 번역' : 'AI로 번역', { icon: '✨' }));
   showPop(at, top + mi('reply', '답장', { icon: '↩' }) + mi('replyAll', '전체 답장', { icon: '⤶' }) + mi('forward', '전달', { icon: '↪' })
+    + '<hr>' + trItem
     + (isDark() ? '<hr>' + mi('bodydark', msgDark(m) ? '본문 원래 색(흰 종이)으로 보기' : '본문도 어둡게 보기', { icon: msgDark(m) ? '☀' : '🌙' }) : '')
     + '<hr>' + mi('print1', '이 메일 인쇄', { icon: '🖨' })
     + '<hr>' + mi('src', '원본 보기 (발신 인증·헤더)', { icon: '🔎' })
@@ -1079,6 +1255,11 @@ function msgMenu(at, m, ctx = {}) {
     + mi('eml', '원본(.eml) 저장', { icon: '🧾' }) + mi('orig', 'Gmail 웹에서 열기', { icon: '🌐' }), async (x) => {
     if (x === 'copy') navigator.clipboard.writeText(ctx.sel).then(() => toast('복사했습니다.'), () => toast('복사하지 못했습니다.'));
     else if (x === 'copylink') navigator.clipboard.writeText(ctx.href).then(() => toast('링크 주소를 복사했습니다.'), () => toast('복사하지 못했습니다.'));
+    else if (x === 'trsel') translateSelection(ctx.sel);
+    else if (x === 'trmsg') translateMsg(m);
+    else if (x === 'trai') translateMsg(m, 'ai');
+    else if (x === 'trgoogle') translateMsg(m, 'google');
+    else if (x === 'trorig') showTransOrig(m, false);
     else if (x === 'print1') printThread(m);
     else if (x === 'bodydark') toggleBodyDark(m, $(`#reader .msg[data-mid="${CSS.escape(m.id)}"]`));
     else if (x === 'orig') window.open(gmailWebUrl(m), '_blank');
@@ -2024,6 +2205,7 @@ async function openMenu(anchor) {
     ${mi('img', `${state.showImages ? '☑' : '☐'} 메일 속 외부 그림 바로 표시`)}
     ${mi('notif', `${notif.on && notifSupported() && Notification.permission === 'granted' ? '☑' : '☐'} 새 메일 알림 (받은편지함)`)}
     <hr>
+    ${mi('aiset', `번역 설정 (Google·AI)${ai.hasGKey() || ai.hasKey() ? '' : ' — 키 필요'}`, { icon: '🌐' })}
     ${mi('bodydark', `${pref.get('bodyDark', true) ? '☑' : '☐'} 다크 모드에서 메일 본문도 어둡게`, { icon: '🌙' })}
     ${mi('cpmode', `${pref.get('cpMode', 'popup') === 'popup' ? '☑' : '☐'} 메일 쓰기는 별도 창으로 (끄면 읽기 영역 안에서)`, { icon: '🗗' })}
     ${mi('sig', '서명 만들기·고치기', { icon: '✍' })}
@@ -2054,6 +2236,7 @@ async function openMenu(anchor) {
     if (k === 'prefetch') { bg.ranOnce = false; runPrefetch(); }
     if (k === 'wipe' && confirm('이 기기에 저장한 메일 사본을 모두 지울까요?\n(Gmail 서버의 메일은 그대로이며, 다시 미리 받습니다)')) { await cache.clearAll(); toast('기기 저장본을 지웠습니다.'); }
     if (k === 'install') doInstall();
+    if (k === 'aiset') openAiSettings();
     if (k === 'bodydark') { const v = !pref.get('bodyDark', true); pref.set('bodyDark', v); if (state.thread) state.thread.bodyLight = new Set(); refillBodies(); toast(v ? '다크 모드에서 메일 본문도 어둡게 봅니다.' : '메일 본문은 항상 원래 색(흰 종이)으로 봅니다.'); }
     if (k === 'cpmode') { const v = pref.get('cpMode', 'popup') === 'popup' ? 'inline' : 'popup'; pref.set('cpMode', v); syncAltBtns(); toast(v === 'popup' ? '메일 쓰기를 별도 창으로 엽니다.' : '메일 쓰기를 읽기 영역 안에서 엽니다.'); }
     if (k === 'reload') reloadApp();
@@ -2563,6 +2746,8 @@ function bind() {
     }
     const dr = e.target.closest('[data-draft]');
     if (dr && m) { if (dr.dataset.draft === 'edit') { const th = state.thread; if (usePopup()) popOut(() => openDraftMsg(m, th)); else openDraftMsg(m, th); } else deleteDraftMsg(m); return; }
+    const trb = e.target.closest('[data-tr]');
+    if (trb && m) { const k = trb.dataset.tr; if (k === 'ai' || k === 'google') translateMsg(m, k); else showTransOrig(m, k === 'show'); return; }
     if (e.target.closest('[data-showimg]')) { fillBody(msgEl, true); return; }
     if (e.target.closest('[data-attall]') && m) { attSaveAll(m); return; }
     const att = e.target.closest('[data-att]');
@@ -2600,7 +2785,8 @@ function bind() {
   $('#compose').addEventListener('wheel', (e) => { if (!e.ctrlKey) return; e.preventDefault(); setCpZoom(cpZoom + (e.deltaY < 0 ? 10 : -10)); }, { passive: false });
   $('#cp-zchip').onclick = (e) => { e.stopPropagation(); setCpZoom(100); };
   setCpZoom(cpZoom);
-  $('#cp-tools').innerHTML = toolbarHtml();
+  $('#cp-tools').innerHTML = toolbarHtml().replace(/<\/div>\s*$/, '<button type="button" class="fmt-b fmt-tr" id="cp-translate" title="번역 (Google / AI) — 나란히 확인 후 본문에 넣기">🌐 번역</button></div>');
+  $('#cp-translate').onclick = () => openComposeTranslate();
   bindToolbar($('#cp-tools'), cpEditor);
   $('#cp-draft').onclick = () => saveDraft();
   $('#cp-side').onclick = (e) => { e.stopPropagation(); setSplit(!$('.pane-read').classList.contains('split')); };
