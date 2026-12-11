@@ -2650,6 +2650,69 @@ function extendSel(d) {
   if (d > 0 && z >= keys.length - 2 && !state.loading && Object.values(state.pages).some(Boolean)) loadList({ append: true });
 }
 
+/* ───────── 터치: 목록에서 밀기 — 왼쪽 = 휴지통(휴지통에서는 복원), 오른쪽 = 보관(받은편지함에서만) ───────── */
+function bindSwipe() {
+  const ul = $('#list');
+  let s = null;
+  const leftKind = () => (state.folder.label === 'TRASH' ? 'untrash' : 'trash');
+  const rightOk = () => state.folder.label === 'INBOX';
+  const cleanup = () => { if (!s) return; s.bg?.remove(); s.li.classList.remove('swiping', 'sw-anim'); s.li.style.transform = ''; s = null; };
+  ul.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1 || s?.busy) return;
+    const li = e.target.closest('.item');
+    if (!li || e.target.closest('.i-acts')) return;
+    const p = e.touches[0];
+    s = { li, x0: p.clientX, y0: p.clientY, dx: 0, mode: null, w: li.offsetWidth };
+  }, { passive: true });
+  ul.addEventListener('touchmove', (e) => {
+    if (!s || s.busy) return;
+    const p = e.touches[0];
+    const dx = p.clientX - s.x0, dy = p.clientY - s.y0;
+    if (!s.mode) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      s.mode = Math.abs(dx) > Math.abs(dy) * 1.3 ? 'h' : 'v';
+      if (s.mode !== 'h') { s = null; return; }
+      s.bg = document.createElement('div');
+      s.bg.className = 'sw-bg';
+      s.bg.style.top = `${s.li.offsetTop}px`; s.bg.style.height = `${s.li.offsetHeight}px`;
+      const lk = leftKind();
+      s.bg.innerHTML = `<span class="sw-l-lab">${ICONS.ALL}${rightOk() ? '보관' : '보관 없음'}</span><span class="sw-r-lab">${lk === 'untrash' ? '복원' : '삭제'}${lk === 'untrash' ? ICONS.RESTORE : ICONS.TRASH}</span>`;
+      ul.insertBefore(s.bg, s.li);
+      s.li.classList.add('swiping');
+    }
+    e.preventDefault();
+    let d = dx;
+    if (d > 0 && !rightOk()) d = Math.min(d * 0.25, 40); // 보관이 안 되는 편지함: 살짝만 끌림
+    s.dx = d;
+    s.li.style.transform = `translateX(${d}px)`;
+    const thr = Math.max(80, s.w * 0.28);
+    s.armed = Math.abs(d) >= thr && (d < 0 || rightOk());
+    s.bg.className = `sw-bg ${d < 0 ? 'l' : rightOk() ? 'r' : 'off'}${s.armed ? ' armed' : ''}`;
+  }, { passive: false });
+  const end = () => {
+    if (!s) return;
+    if (s.mode !== 'h') { s = null; return; }
+    // 밀기 뒤에 따라오는 '누르기'로 메일이 열리지 않게
+    const stop = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
+    ul.addEventListener('click', stop, { capture: true, once: true });
+    setTimeout(() => ul.removeEventListener('click', stop, { capture: true }), 400);
+    const cur = s;
+    cur.busy = true;
+    cur.li.classList.add('sw-anim');
+    if (cur.armed) {
+      const kind = cur.dx < 0 ? leftKind() : 'archive';
+      cur.li.style.transform = `translateX(${cur.dx < 0 ? -cur.w : cur.w}px)`;
+      const t = state.items.find((x) => x.key === cur.li.dataset.key);
+      setTimeout(() => { cleanup(); if (t) actOn(kind, [t]); }, 180);
+    } else {
+      cur.li.style.transform = 'translateX(0)';
+      setTimeout(cleanup, 190);
+    }
+  };
+  ul.addEventListener('touchend', end);
+  ul.addEventListener('touchcancel', end);
+}
+
 /* ───────── 이벤트 연결 ───────── */
 function bind() {
   $$('i[data-ic]').forEach((i) => { if (ICONS[i.dataset.ic]) i.outerHTML = ICONS[i.dataset.ic]; });
@@ -2743,6 +2806,10 @@ function bind() {
     if (state.folder.label === 'DRAFT') { openDraftItem(t); return; }
     openThread(key);
   });
+  bindSwipe();
+  // 태블릿에 마우스를 연결한 경우: 마우스가 움직이면 '마우스 있음'으로 표시 → 목록 빠른 동작이 뜸 (터치하면 다시 끔)
+  document.addEventListener('pointermove', (e) => { if (e.pointerType === 'mouse') document.body.classList.add('has-mouse'); }, { passive: true });
+  document.addEventListener('pointerdown', (e) => { if (e.pointerType === 'touch') document.body.classList.remove('has-mouse'); }, { passive: true });
   $('#list').addEventListener('dblclick', (e) => { const li = e.target.closest('.item'); if (li && innerWidth > 860) { /* 이미 열림 */ } });
   $('#list').addEventListener('contextmenu', (e) => {
     const li = e.target.closest('.item'); if (!li) return;
