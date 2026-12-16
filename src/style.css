@@ -741,3 +741,18 @@ small.al { color: var(--ok); margin-left: 4px; } small.mis { color: var(--warn);
 .sw-bg.armed span { opacity: 1; transform: scale(1.12); }
 .sw-bg .sw-r-lab { visibility: hidden; } .sw-bg.l .sw-r-lab { visibility: visible; }
 .sw-bg .sw-l-lab { visibility: hidden; } .sw-bg.r .sw-l-lab, .sw-bg.off .sw-l-lab { visibility: visible; }
+/* 내용 필터 */
+.modal-flt .modal-card { width: min(620px, 100%); }
+.flt-form { display: grid; gap: 8px; margin-bottom: 10px; font-size: 13px; }
+.flt-form > label:not(.chk-row) { display: grid; grid-template-columns: 110px 1fr; gap: 8px; align-items: center; font-weight: 600; color: var(--soft); }
+.flt-form .inp, .flt-form .sel { width: 100%; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--pane); color: var(--ink); font: inherit; font-weight: 400; }
+.flt-act { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; padding: 8px 10px; border-radius: 8px; background: var(--side); font-size: 13px; margin-bottom: 8px; }
+.flt-act .flt-h { width: 100%; font-weight: 700; color: var(--soft); font-size: 12px; }
+.flt-act .sel { padding: 3px 6px; border: 1px solid var(--line); border-radius: 6px; background: var(--pane); color: var(--ink); }
+.flt-prev { padding: 7px 10px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); font-size: 12.5px; margin-bottom: 8px; }
+.flt-list { list-style: none; margin: 0; padding: 0; }
+.flt-list li { display: flex; gap: 6px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); font-size: 12.5px; }
+.flt-list .fl-txt { flex: 1; min-width: 0; }
+.flt-list .fl-c { word-break: break-all; }
+.flt-list .fl-a { color: var(--soft); }
+.ae-h small { color: var(--soft); font-weight: 400; margin-left: 4px; }

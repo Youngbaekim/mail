@@ -1292,6 +1292,7 @@ function msgMenu(at, m, ctx = {}) {
   showPop(at, top + mi('reply', '답장', { icon: '↩' }) + mi('replyAll', '전체 답장', { icon: '⤶' }) + mi('forward', '전달', { icon: '↪' })
     + '<hr>' + trItem
     + (isDark() ? '<hr>' + mi('bodydark', msgDark(m) ? '본문 원래 색(흰 종이)으로 보기' : '본문도 어둡게 보기', { icon: msgDark(m) ? '☀' : '🌙' }) : '')
+    + '<hr>' + mi('filter1', ctx.sel ? '선택한 문구로 걸러내기…' : '이런 메일 걸러내기…', { icon: '🧹' })
     + '<hr>' + mi('print1', '이 메일 인쇄', { icon: '🖨' })
     + '<hr>' + mi('src', '원본 보기 (발신 인증·헤더)', { icon: '🔎' })
     + (m.html ? mi('htmlsrc', 'HTML 소스 보기', { icon: '&lt;/&gt;' }) : '')
@@ -1303,6 +1304,7 @@ function msgMenu(at, m, ctx = {}) {
     else if (x === 'trai') translateMsg(m, 'ai');
     else if (x === 'trgoogle') translateMsg(m, 'google');
     else if (x === 'trorig') showTransOrig(m, false);
+    else if (x === 'filter1') openFilterDialog({ account: m.account, from: (parseAddrList(m.from)[0]?.email || '').toLowerCase(), subject: ctx.sel ? '' : (m.subject || ''), words: ctx.sel ? `"${ctx.sel.replace(/\s+/g, ' ').slice(0, 80)}"` : '' });
     else if (x === 'print1') printThread(m);
     else if (x === 'bodydark') toggleBodyDark(m, $(`#reader .msg[data-mid="${CSS.escape(m.id)}"]`));
     else if (x === 'orig') window.open(gmailWebUrl(m), '_blank');
@@ -2253,6 +2255,7 @@ async function openMenu(anchor) {
     ${mi('cpmode', `${pref.get('cpMode', 'popup') === 'popup' ? '☑' : '☐'} 메일 쓰기는 별도 창으로 (끄면 읽기 영역 안에서)`, { icon: '🗗' })}
     ${mi('sig', '서명 만들기·고치기', { icon: '✍' })}
     ${mi('acc', '계정 설정 (이름·색·순서)', { icon: '👤' })}
+    ${mi('filters', '필터 관리 (내용 필터·차단)', { icon: '🧹' })}
     ${mi('blocked', '차단한 주소 (스팸 필터)', { icon: '⛔' })}
     ${connected().map((a) => mi(`people:${a.email}`, `${auth.hasPeople(a.email) ? '☑' : '☐'} 주소록 검색 · ${esc(accLabel(a))}`, { icon: '🔍' })).join('')}
     ${mi('add', '계정 추가', { icon: '＋' })}
@@ -2274,6 +2277,7 @@ async function openMenu(anchor) {
     if (k === 'sig') openSigSettings();
     if (k === 'acc') openAccSettings();
     if (k === 'blocked') openBlocked();
+    if (k === 'filters') openFilters();
     if (k.startsWith('people:')) { const em = k.slice(7); if (auth.hasPeople(em)) toast('이미 켜져 있습니다. 끄려면 Google 계정 → 보안 → 타사 앱에서 YB-Mail 권한을 조정하세요.', 6000); else { pref.set(`peopleSkip-${em}`, false); enablePeople(em); } }
     if (k === 'add') doAdd();
     if (k === 'prefetch') { bg.ranOnce = false; runPrefetch(); }
@@ -2452,11 +2456,13 @@ function listMenu(pt) {
     ${L === 'INBOX' ? mi('archive', '보관 (받은편지함에서 빼기)', { icon: '🗄', hint: 'E' }) : ''}
     ${L === 'TRASH' ? mi('untrash', '휴지통에서 복원', { icon: '♻' }) : mi('trash', '삭제', { icon: '🗑', hint: 'Del', cls: 'danger' })}
     ${L === 'SPAM' ? mi('notspam', '스팸 아님', { icon: '✅' }) : mi('spam', '스팸 신고', { icon: '⚠' })}
+    ${one && L !== 'DRAFT' ? mi('filter', '이런 메일 걸러내기…', { icon: '🧹' }) : ''}
     ${L === 'DRAFT' ? '' : mi('block', items.length > 1 ? '보낸 사람들 차단…' : '보낸 사람 차단…', { icon: '⛔', cls: 'danger' })}
     ${one ? '<hr>' + mi('fromAll', '보낸 사람 메일 모두 보기', { icon: '🔎' }) + mi('newTo', '보낸 사람에게 새 메일', { icon: '✎' }) + mi('copyAddr', '보낸 사람 주소 복사', { icon: '📋' }) + mi('eml', '원본(.eml) 저장', { icon: '🧾' }) + mi('web', 'Gmail 웹에서 열기', { icon: '🌐' }) : ''}
     ${items.length > 1 ? '<hr>' + mi('clear', '선택 해제', { icon: '✕', hint: 'Esc' }) : ''}`, async (k) => {
     const sender = one && parseAddrList(one.from)[0];
     if (k === 'open') openThread(one.key);
+    else if (k === 'filter') openFilterDialog({ account: one.account, from: sender?.email || '', subject: one.subject || '' });
     else if (['reply', 'replyAll', 'forward'].includes(k)) { if (state.sel !== one.key) await openThread(one.key); openCompose({ mode: k }); }
     else if (k === 'label') labelMenu(pt, items, labels);
     else if (k === 'fromAll' && sender) { state.search = { ...srch.emptySearch(), from: sender.email }; syncSearchUI(); loadList(); }
@@ -2499,6 +2505,149 @@ async function blockSenders(items) {
     else fail(e, 'block');
   }
 }
+/* ───────── 내용 필터: 보낸 사람은 받되 특정 내용만 걸러내기 (Gmail 서버 필터) ───────── */
+const FILTER_ACTS = [['spam', '스팸함으로'], ['trash', '휴지통으로'], ['archive', '보관 (받은편지함 건너뛰기)']];
+/** 필터 한 줄 설명 */
+function filterDesc(f, labels = []) {
+  const c = f.criteria || {}, a = f.action || {};
+  const cond = [c.from && `보낸 사람: ${c.from}`, c.to && `받는 사람: ${c.to}`, c.subject && `제목: ${c.subject}`, c.query && `포함: ${c.query}`, c.negatedQuery && `제외: ${c.negatedQuery}`, c.hasAttachment && '첨부 있음'].filter(Boolean);
+  const add = a.addLabelIds || [], rem = a.removeLabelIds || [];
+  const acts = [add.includes('SPAM') ? '스팸함' : add.includes('TRASH') ? '휴지통' : rem.includes('INBOX') ? '보관' : '',
+    rem.includes('UNREAD') && '읽음', ...add.filter((l) => !['SPAM', 'TRASH'].includes(l)).map((l) => `라벨 ${labels.find((x) => x.id === l)?.name || l}`), a.forward && `전달 → ${a.forward}`].filter(Boolean);
+  return { cond: cond.join(' · ') || '(조건 없음)', act: acts.join(' · ') || '(동작 없음)' };
+}
+/** 필터에서 화면 입력값 되살리기 (수정용) */
+function filterSpecOf(f) {
+  const c = f.criteria || {}, a = f.action || {};
+  const add = a.addLabelIds || [], rem = a.removeLabelIds || [];
+  return { from: c.from || '', subject: c.subject || '', words: c.query || '', exclude: c.negatedQuery || '', attach: !!c.hasAttachment,
+    act: add.includes('SPAM') ? 'spam' : add.includes('TRASH') ? 'trash' : 'archive', read: rem.includes('UNREAD'), label: add.find((l) => !['SPAM', 'TRASH'].includes(l)) || '' };
+}
+
+/**
+ * 필터 만들기·수정 창
+ * @param {{account:string, from?:string, subject?:string, words?:string, exclude?:string, attach?:boolean, act?:string, read?:boolean, label?:string}} pre
+ * @param {{id:string, account:string}=} editing 수정할 기존 필터 (저장하면 새로 만들고 옛 것은 지움)
+ */
+async function openFilterDialog(pre, editing = null, onDone = null) {
+  const list = connected();
+  if (!list.length) { toast('연결된 계정이 없습니다.'); return; }
+  const acc0 = pre.account && list.some((a) => a.email === pre.account) ? pre.account : list[0].email;
+  const labelsOf = (em) => state.labels[em] || [];
+  const w = modal(`<h3>🧹 ${editing ? '필터 수정' : '이런 메일 걸러내기'}</h3>
+    <p class="modal-tip">아래 조건을 <b>모두</b> 만족하는 메일만 처리합니다. 보낸 사람의 다른 메일은 그대로 받습니다. 필터는 Gmail 서버에 저장되어 Gmail 웹·휴대폰에서도 적용됩니다.</p>
+    <div class="flt-form">
+      <label>계정<select class="sel" id="fl-acc"${editing ? ' disabled' : ''}>${list.map((a) => `<option value="${esc(a.email)}"${a.email === acc0 ? ' selected' : ''}>${esc(a.email)}</option>`).join('')}</select></label>
+      <label>보낸 사람<input class="inp" id="fl-from" value="${esc(pre.from || '')}" placeholder="주소 또는 도메인 (비우면 모든 사람)"></label>
+      <label>제목에 포함<input class="inp" id="fl-subj" value="${esc(pre.subject || '')}" placeholder="예: 광고, [Webinar]"></label>
+      <label>본문·제목에 포함<input class="inp" id="fl-words" value="${esc(pre.words || '')}" placeholder="예: 수신거부 · 문구는 &quot;따옴표&quot;로 묶기 · 여럿 중 하나면 OR"></label>
+      <label>제외 단어<input class="inp" id="fl-excl" value="${esc(pre.exclude || '')}" placeholder="이 단어가 있으면 걸러내지 않음 (예: 견적)"></label>
+      <label class="chk-row"><input type="checkbox" id="fl-att"${pre.attach ? ' checked' : ''}> 첨부가 있는 메일만</label>
+    </div>
+    <div class="flt-act">
+      <div class="flt-h">처리</div>
+      ${FILTER_ACTS.map(([k, v]) => `<label class="chk-row"><input type="radio" name="fl-act" value="${k}"${(pre.act || 'spam') === k ? ' checked' : ''}> ${v}</label>`).join('')}
+      <label class="chk-row"><input type="checkbox" id="fl-read"${pre.read ? ' checked' : ''}> 읽음으로 표시</label>
+      <label class="chk-row">라벨 붙이기 <select class="sel" id="fl-label"></select></label>
+    </div>
+    <div class="flt-prev"><span id="fl-count">조건을 입력하면 해당 메일 수를 보여 줍니다.</span></div>
+    <label class="chk-row"><input type="checkbox" id="fl-old" checked> 이미 받은 메일에도 적용 (최대 200개 대화)</label>
+    ${!editing && list.length > 1 ? '<label class="chk-row"><input type="checkbox" id="fl-all"> 다른 계정에도 같은 필터 만들기 (라벨 제외)</label>' : ''}
+    <div class="modal-foot"><button class="btn-ghost" data-close>취소</button><button class="btn-primary" id="fl-save">${editing ? '수정 저장' : '필터 만들기'}</button></div>`);
+  w.classList.add('modal-flt');
+  w.addEventListener('click', (e) => { if (e.target === w || e.target.closest('[data-close]')) w.remove(); });
+  const $w = (q) => w.querySelector(q);
+  const fillLabels = async () => {
+    const em = $w('#fl-acc').value;
+    if (!state.labels[em]) { try { state.labels[em] = await gm.listLabels(em); } catch { /* 무시 */ } }
+    $w('#fl-label').innerHTML = `<option value="">(붙이지 않음)</option>${labelsOf(em).map((l) => `<option value="${esc(l.id)}"${l.id === pre.label ? ' selected' : ''}>${esc(l.name)}</option>`).join('')}`;
+  };
+  const spec = () => ({ from: $w('#fl-from').value.trim(), subject: $w('#fl-subj').value.trim(), words: $w('#fl-words').value.trim(), exclude: $w('#fl-excl').value.trim(),
+    attach: $w('#fl-att').checked, act: w.querySelector('[name="fl-act"]:checked').value, read: $w('#fl-read').checked, label: $w('#fl-label').value });
+  const hasCond = (s) => !!(s.from || s.subject || s.words || s.exclude || s.attach);
+  let tm = 0, seq = 0;
+  const preview = () => {
+    clearTimeout(tm);
+    tm = setTimeout(async () => {
+      const s = spec(), my = ++seq, box = $w('#fl-count');
+      if (!hasCond(s)) { box.textContent = '조건을 입력하면 해당 메일 수를 보여 줍니다.'; return; }
+      if (!s.subject && !s.words && !s.exclude && !s.attach) { box.innerHTML = '⚠ 보낸 사람만 지정하면 그 사람의 <b>모든 메일</b>이 걸러집니다 (차단과 같음).'; }
+      else box.textContent = '해당 메일 세는 중…';
+      try {
+        const r = await gm.countMatching($w('#fl-acc').value, gm.filterQuery(s));
+        if (my !== seq) return;
+        const warn = !s.subject && !s.words && !s.exclude && !s.attach ? ' ⚠ 보낸 사람의 모든 메일이 걸러집니다.' : '';
+        box.textContent = `지금 받은 메일 중 조건에 맞는 대화: ${r.n}${r.more ? '개 이상' : '개'} (스팸·휴지통 제외).${warn}`;
+      } catch (e) { if (my === seq) box.textContent = `미리 보기 실패: ${e.message || e}`; }
+    }, 500);
+  };
+  w.querySelectorAll('input, select').forEach((el) => el.addEventListener(el.type === 'text' || el.tagName === 'INPUT' && !el.type ? 'input' : 'change', preview));
+  w.querySelectorAll('.inp').forEach((el) => el.addEventListener('input', preview));
+  $w('#fl-acc').addEventListener('change', fillLabels);
+  await fillLabels();
+  preview();
+  $w('#fl-save').onclick = async () => {
+    const s = spec();
+    if (!hasCond(s)) { toast('조건을 하나 이상 입력하세요.'); return; }
+    const btn = $w('#fl-save'); btn.disabled = true; btn.textContent = '저장 중…';
+    const accts = [$w('#fl-acc').value, ...($w('#fl-all')?.checked ? list.map((a) => a.email).filter((e) => e !== $w('#fl-acc').value) : [])];
+    const res = [];
+    try {
+      for (const em of accts) {
+        const sp = em === accts[0] ? s : { ...s, label: '' };
+        const f = await gm.createFilter(em, sp);
+        let moved = 0;
+        if ($w('#fl-old').checked) moved = await gm.applyFilterToExisting(em, { ...sp, act: f.act });
+        res.push({ em, ...f, moved });
+      }
+      if (editing && !res[0].dup) await gm.deleteFilter(editing.account, editing.id).catch(() => {});
+      w.remove();
+      const parts = res.map((r) => `${r.em.split('@')[0]}: ${r.dup ? '같은 필터가 이미 있음' : editing ? '수정함' : '만듦'}${r.moved ? ` · 기존 ${r.moved}개 처리` : ''}${r.act !== s.act ? ' (스팸함 지정이 거부되어 휴지통으로)' : ''}`);
+      toast(`필터 ${parts.join(' / ')}`, 8000);
+      loadList({ silent: true }); refreshCounts();
+      onDone?.();
+    } catch (e) {
+      btn.disabled = false; btn.textContent = editing ? '수정 저장' : '필터 만들기';
+      if (e instanceof auth.AuthError) toast('필터 권한이 필요합니다. 계정을 다시 연결(동의)한 뒤 시도하세요.', 8000);
+      else fail(e, 'filter');
+    }
+  };
+}
+
+/** ⚙ → 필터 관리: 계정별 Gmail 필터 목록 (보낸 사람 차단 포함) */
+async function openFilters() {
+  const w = modal('<h3>🧹 필터 관리</h3><p class="modal-tip">Gmail 서버에 저장된 필터입니다 (보낸 사람 차단 포함). 수정하면 새 필터로 바꿔 저장합니다.</p><div id="flt-body" class="empty">불러오는 중…</div><div class="modal-foot"><button class="btn-ghost" id="flt-new">＋ 새 필터</button><button class="btn-primary" data-close>닫기</button></div>');
+  w.classList.add('modal-flt');
+  const cache = {};
+  const render = async () => {
+    let h = '';
+    for (const a of connected()) {
+      try {
+        if (!state.labels[a.email]) state.labels[a.email] = await gm.listLabels(a.email).catch(() => []);
+        const fl = cache[a.email] = await gm.listFilters(a.email);
+        h += `<div class="blk-acc"><div class="ae-h"><span class="dot" style="background:${a.color}"></span>${esc(a.email)} <small>${fl.length}개</small></div>${fl.length ? `<ul class="flt-list">${fl.map((f) => { const d = filterDesc(f, state.labels[a.email]); return `<li><div class="fl-txt"><div class="fl-c">${esc(d.cond)}</div><div class="fl-a">→ ${esc(d.act)}</div></div><button class="btn-ghost btn-sm" data-fedit="${esc(a.email)}|${esc(f.id)}">수정</button><button class="btn-ghost btn-sm danger-ghost" data-fdel="${esc(a.email)}|${esc(f.id)}">삭제</button></li>`; }).join('')}</ul>` : '<p class="modal-tip">필터가 없습니다.</p>'}</div>`;
+      } catch (e) {
+        h += `<div class="blk-acc"><div class="ae-h"><span class="dot" style="background:${a.color}"></span>${esc(a.email)}</div><p class="modal-tip">${e instanceof auth.AuthError ? '필터 권한이 없습니다. 계정을 다시 연결(동의)해 주세요.' : esc(e.message)}</p></div>`;
+      }
+    }
+    const body = w.querySelector('#flt-body');
+    if (body) { body.className = ''; body.innerHTML = h || '<p class="modal-tip">연결된 계정이 없습니다.</p>'; }
+  };
+  w.addEventListener('click', async (e) => {
+    if (e.target === w || e.target.closest('[data-close]')) { w.remove(); return; }
+    if (e.target.closest('#flt-new')) { openFilterDialog({ account: state.folder.scope !== 'all' ? state.folder.scope : '' }, null, render); return; }
+    const ed = e.target.closest('[data-fedit]');
+    if (ed) { const [em, id] = ed.dataset.fedit.split('|'); const f = (cache[em] || []).find((x) => x.id === id); if (f) openFilterDialog({ account: em, ...filterSpecOf(f) }, { account: em, id }, render); return; }
+    const del = e.target.closest('[data-fdel]');
+    if (del) {
+      const [em, id] = del.dataset.fdel.split('|');
+      if (!confirm('이 필터를 지울까요? (이미 옮겨진 메일은 그대로입니다)')) return;
+      try { await gm.deleteFilter(em, id); del.closest('li').remove(); toast('필터를 지웠습니다.'); } catch (er) { fail(er, 'filter'); }
+    }
+  });
+  render();
+}
+
 async function openBlocked() {
   const w = modal('<h3>⛔ 차단한 주소</h3><div id="blk-body" class="empty">불러오는 중…</div><div class="modal-foot"><button class="btn-primary" data-close>닫기</button></div>');
   w.addEventListener('click', async (e) => {

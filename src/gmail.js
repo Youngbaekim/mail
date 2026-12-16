@@ -338,6 +338,68 @@ export async function listBlocked(email) {
     .map((f) => ({ id: f.id, from: f.criteria.from, to: (f.action.addLabelIds || []).includes('SPAM') ? 'SPAM' : 'TRASH' }));
 }
 export const unblock = (email, id) => call(email, `settings/filters/${id}`, { method: 'DELETE' });
+
+/* ───────── 내용 필터 (보낸 사람 + 제목·단어·제외 단어 …) ───────── */
+export const listFilters = async (email) => (await call(email, 'settings/filters')).filter || [];
+export const deleteFilter = (email, id) => call(email, `settings/filters/${id}`, { method: 'DELETE' });
+/** 처리 방법 → Gmail 필터 동작 */
+function filterAction({ act, read, label }) {
+  const add = [], remove = [];
+  if (act === 'spam') { add.push('SPAM'); remove.push('INBOX'); }
+  else if (act === 'trash') add.push('TRASH');
+  else if (act === 'archive') remove.push('INBOX');
+  if (read) remove.push('UNREAD');
+  if (label) add.push(label);
+  return { ...(add.length ? { addLabelIds: add } : {}), ...(remove.length ? { removeLabelIds: remove } : {}) };
+}
+/** 화면 입력 → Gmail 필터 조건 */
+export function filterCriteria({ from, subject, words, exclude, attach }) {
+  const c = {};
+  if (from) c.from = from;
+  if (subject) c.subject = subject;
+  if (words) c.query = words;
+  if (exclude) c.negatedQuery = exclude;
+  if (attach) c.hasAttachment = true;
+  return c;
+}
+/** 같은 조건의 Gmail 검색어 (미리 보기·기존 메일 적용용) */
+export function filterQuery({ from, subject, words, exclude, attach }) {
+  return [from && `from:(${from})`, subject && `subject:(${subject})`, words && `(${words})`, exclude && `-{${exclude}}`, attach && 'has:attachment'].filter(Boolean).join(' ');
+}
+/** 필터 만들기 — 스팸함 지정이 거부되면 휴지통으로 대체. { id, act, dup } */
+export async function createFilter(email, spec) {
+  const criteria = filterCriteria(spec);
+  const tryMake = async (act) => call(email, 'settings/filters', { method: 'POST', body: { criteria, action: filterAction({ ...spec, act }) } });
+  try { return { ...(await tryMake(spec.act)), act: spec.act }; } catch (e) {
+    if (e instanceof AuthError) throw e;
+    if (/already exists/i.test(e.message || '')) return { dup: true, act: spec.act };
+    if (spec.act !== 'spam') throw e;
+    try { return { ...(await tryMake('trash')), act: 'trash' }; } catch (e2) { if (/already exists/i.test(e2.message || '')) return { dup: true, act: 'trash' }; throw e2; }
+  }
+}
+/** 조건에 맞는 대화 수 (스팸·휴지통 제외, 최대 200) */
+export async function countMatching(email, q) {
+  let n = 0, pageToken;
+  do {
+    const r = await call(email, 'threads', { query: { q, maxResults: 100, pageToken } });
+    n += (r.threads || []).length; pageToken = r.nextPageToken;
+  } while (pageToken && n < 200);
+  return { n, more: !!pageToken };
+}
+/** 이미 받은 메일에도 같은 처리 (최대 200개 대화) */
+export async function applyFilterToExisting(email, spec) {
+  const q = filterQuery(spec);
+  const ids = []; let pageToken;
+  do {
+    const r = await call(email, 'threads', { query: { q, maxResults: 100, pageToken } });
+    ids.push(...(r.threads || []).map((t) => t.id)); pageToken = r.nextPageToken;
+  } while (pageToken && ids.length < 200);
+  if (!ids.length) return 0;
+  const a = filterAction(spec);
+  if (spec.act === 'trash') { await trashMany(email, ids); const rest = filterAction({ ...spec, act: '' }); if (rest.addLabelIds || rest.removeLabelIds) await modifyMany(email, ids, rest.addLabelIds || [], rest.removeLabelIds || []); }
+  else await modifyMany(email, ids, a.addLabelIds || [], a.removeLabelIds || []);
+  return ids.length;
+}
 /** 그 사람이 보낸 기존 메일도 스팸함으로 */
 export async function moveFromSender(email, from, label = 'SPAM') {
   const r = await call(email, 'threads', { query: { q: `from:${from}`, maxResults: 100 } });
