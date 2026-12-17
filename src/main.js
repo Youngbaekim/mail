@@ -2111,7 +2111,7 @@ function gate(kind) {
       <button class="btn-text" id="gate-cid-reset">클라이언트 ID 다시 입력</button>`;
   } else if (kind === 'connect') {
     card.innerHTML = `${icon}<h2>계정 연결</h2>
-      <p>${DESK ? '계정마다 <b>연결</b>을 누르면 기본 브라우저에서 Google 로그인 창이 열립니다.<br>로그인 후 YB-Mail로 돌아오면 됩니다(이후 자동 유지).' : '보안을 위해 연결은 1시간마다 새로 받습니다.<br>계정마다 <b>연결</b>을 눌러 주세요(창이 잠깐 떴다 닫힙니다).'}</p>
+      <p>${DESK ? '계정마다 <b>연결</b>을 누르면 기본 브라우저에서 Google 로그인 창이 열립니다.<br>로그인 후 YB-Mail로 돌아오면 됩니다(이후 자동 유지).' : (auth.keepOn() ? '계정마다 <b>연결</b>을 한 번 누르고 Google 동의를 마치면, 이후에는 이 기기에서 계속 연결됩니다.' : '연결은 1시간마다 새로 받습니다(⚙ → 연결 유지 설정으로 계속 연결 가능).<br>계정마다 <b>연결</b>을 눌러 주세요.')}</p>
       <div class="gate-accs">${accs().map((a) => `<div class="gate-acc" style="--acc:${a.color}"><span>${esc(a.email)}</span>${auth.token(a.email) ? '<b class="ok">✓ 연결됨</b>' : `<button class="btn-primary" data-reconnect="${esc(a.email)}">연결</button>`}</div>`).join('')}</div>
       <p class="gate-msg" id="gate-msg"></p>
       <button class="btn-text" id="gate-skip">저장된 메일만 보기 (연결 없이 열기)</button>`;
@@ -2255,6 +2255,7 @@ async function openMenu(anchor) {
     ${mi('cpmode', `${pref.get('cpMode', 'popup') === 'popup' ? '☑' : '☐'} 메일 쓰기는 별도 창으로 (끄면 읽기 영역 안에서)`, { icon: '🗗' })}
     ${mi('sig', '서명 만들기·고치기', { icon: '✍' })}
     ${mi('acc', '계정 설정 (이름·색·순서)', { icon: '👤' })}
+    ${DESK ? '' : mi('keep', `연결 유지 설정${auth.keepOn() ? ' — 켜짐' : ' — 1시간마다 연결 중'}`, { icon: '🔑' })}
     ${mi('filters', '필터 관리 (내용 필터·차단)', { icon: '🧹' })}
     ${mi('blocked', '차단한 주소 (스팸 필터)', { icon: '⛔' })}
     ${connected().map((a) => mi(`people:${a.email}`, `${auth.hasPeople(a.email) ? '☑' : '☐'} 주소록 검색 · ${esc(accLabel(a))}`, { icon: '🔍' })).join('')}
@@ -2278,6 +2279,7 @@ async function openMenu(anchor) {
     if (k === 'acc') openAccSettings();
     if (k === 'blocked') openBlocked();
     if (k === 'filters') openFilters();
+    if (k === 'keep') openKeepSettings();
     if (k.startsWith('people:')) { const em = k.slice(7); if (auth.hasPeople(em)) toast('이미 켜져 있습니다. 끄려면 Google 계정 → 보안 → 타사 앱에서 YB-Mail 권한을 조정하세요.', 6000); else { pref.set(`peopleSkip-${em}`, false); enablePeople(em); } }
     if (k === 'add') doAdd();
     if (k === 'prefetch') { bg.ranOnce = false; runPrefetch(); }
@@ -2611,6 +2613,26 @@ async function openFilterDialog(pre, editing = null, onDone = null) {
       if (e instanceof auth.AuthError) toast('필터 권한이 필요합니다. 계정을 다시 연결(동의)한 뒤 시도하세요.', 8000);
       else fail(e, 'filter');
     }
+  };
+}
+
+/** ⚙ → 연결 유지 설정 (웹): Apps Script 열쇠 교환소 주소 */
+function openKeepSettings() {
+  const w = modal(`<h3>🔑 연결 유지 설정</h3>
+    <p class="modal-tip">브라우저·안드로이드에서도 설치 프로그램처럼 <b>계속 연결</b>되게 합니다. youngpeace 계정에 배포한 Apps Script <b>열쇠 교환소</b>의 웹 앱 주소를 넣으세요. 비밀값은 Apps Script 안에만 있고, 갱신 열쇠는 이 기기에만 저장됩니다.</p>
+    <div class="ai-form"><label>열쇠 교환소 주소 (https://script.google.com/macros/s/…/exec)<input id="kp-url" class="inp" value="${esc(auth.relayUrl())}" placeholder="https://script.google.com/macros/s/…/exec"></label></div>
+    <p class="modal-tip kp-msg"></p>
+    <div class="modal-foot"><button class="btn-ghost" id="kp-test">확인</button><button class="btn-ghost" data-close>닫기</button><button class="btn-primary" id="kp-save">저장</button></div>`);
+  w.addEventListener('click', (e) => { if (e.target === w || e.target.closest('[data-close]')) w.remove(); });
+  const msg = w.querySelector('.kp-msg');
+  w.querySelector('#kp-test').onclick = async () => {
+    auth.setRelayUrl(w.querySelector('#kp-url').value); msg.textContent = '확인 중…';
+    try { const j = await auth.relayPing(); msg.textContent = j.configured ? '✓ 열쇠 교환소가 정상입니다. 저장한 뒤 계정마다 [다시 연결]을 한 번 눌러 주세요.' : '✗ 교환소는 응답하지만 비밀값(스크립트 속성)이 설정되지 않았습니다.'; } catch (er) { msg.textContent = `✗ ${er.message || er}`; }
+  };
+  w.querySelector('#kp-save').onclick = () => {
+    auth.setRelayUrl(w.querySelector('#kp-url').value); w.remove();
+    if (auth.keepOn()) { toast('저장했습니다. 계정마다 [다시 연결]을 한 번 누르면 이후 계속 연결됩니다.', 8000); for (const a of accs()) auth.dropToken(a.email); renderBanner(); renderSide(); }
+    else toast('연결 유지를 껐습니다 (1시간마다 연결).');
   };
 }
 
@@ -3141,6 +3163,7 @@ function bind() {
     if (DEMO || DESK) return;
     for (const a of accs()) {
       const left = auth.tokenLeft(a.email);
+      if (auth.canRefresh(a.email)) continue; // 갱신 열쇠가 있으면 화면 없이 자동 갱신
       if (left > 0 && left < 8 * 60_000 && !auth.isReconnecting(a.email) && Date.now() - (tried.get(a.email) || 0) > 5 * 60_000) {
         tried.set(a.email, Date.now());
         auth.reconnect(a.email).then(() => renderBanner()).catch(() => {});
@@ -3162,7 +3185,7 @@ function bind() {
   }, 90_000);
   setInterval(() => { if (!CPWIN && connected().length) { bg.ranOnce = false; runPrefetch(); } }, 15 * 60_000);
   setInterval(() => { if (started && connected().length) checkNewMail(); }, 60_000);
-  if (DESK) setInterval(() => auth.refreshAllSilently().then(() => { renderBanner(); renderSide(); }), 4 * 60_000);
+  if (!DEMO) setInterval(() => auth.refreshAllSilently().then(() => { renderBanner(); renderSide(); }), 4 * 60_000); // 설치 프로그램·웹(연결 유지) 공통
   window.__ybmCompose = () => openCompose({ mode: 'new' });
 }
 
@@ -3218,7 +3241,7 @@ async function boot() {
     document.body.classList.add('desktop');
     await auth.desktopRestore();
     await auth.refreshAllSilently(); // 저장된 연결로 바로 (1시간 재연결 없음)
-  }
+  } else if (auth.keepOn()) await auth.refreshAllSilently(); // 웹: 갱신 열쇠로 바로 연결
   renderSide();
   renderBanner();
   if (!auth.clientId()) gate('client');

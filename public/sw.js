@@ -1,6 +1,6 @@
 // YB-Mail 서비스 워커 — 인터넷이 없어도 앱 화면이 열리도록 앱 파일만 기기에 보관
 // 메일 내용·Google 로그인 요청은 보관하지 않음(항상 Gmail에서 새로 받음)
-const VERSION = 'v0.9.4';
+const VERSION = 'v0.9.5';
 const SHELL = `ybm-shell-${VERSION}`;
 const EXT = 'ybm-ext-v1'; // 글꼴(외부 파일)
 const SCOPE = self.registration.scope; // https://…/mail/
@@ -46,6 +46,9 @@ self.addEventListener('fetch', (e) => {
   }
 
   if (url.origin !== self.location.origin || !req.url.startsWith(SCOPE)) return;
+
+  // 앱 화면이 아닌 별도 페이지(로그인 돌아오기·개인정보처리방침)는 그대로 → 앱 화면 저장본을 덮어쓰지 않음
+  if (/\/(oauth|privacy)\.html$/.test(url.pathname)) return;
 
   if (req.mode === 'navigate') {
     e.respondWith(

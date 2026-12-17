@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<meta name="referrer" content="no-referrer" />
+<title>YB-Mail 연결</title>
+<style>body{margin:0;display:grid;place-items:center;min-height:100vh;font:15px/1.6 'Pretendard','Malgun Gothic',system-ui,sans-serif;color:#16202b;background:#f4f5f7}@media (prefers-color-scheme:dark){body{background:#121417;color:#e8ebee}}p{padding:20px;text-align:center}</style>
+</head>
+<body>
+<p id="m">연결하는 중…</p>
+<script>
+  // Google 로그인 후 돌아오는 페이지: 받은 코드를 YB-Mail 창에 넘기고 닫힘 (코드는 저장하지 않고 바로 교환)
+  (function () {
+    var p = new URLSearchParams(location.search);
+    var msg = { type: 'ybm-oauth', code: p.get('code'), state: p.get('state'), error: p.get('error') };
+    try { if (window.opener) window.opener.postMessage(msg, location.origin); } catch (e) {}
+    try { localStorage.setItem('ybm-oauth-result', JSON.stringify(Object.assign({ t: Date.now() }, msg))); } catch (e) {}
+    history.replaceState(null, '', location.pathname); // 주소창에서 코드 지우기
+    document.getElementById('m').textContent = msg.error ? '연결하지 못했습니다 (' + msg.error + '). 이 창을 닫고 다시 시도하세요.' : '연결되었습니다. 이 창은 자동으로 닫힙니다.';
+    setTimeout(function () { window.close(); }, 400);
+  })();
+</script>
+</body>
+</html>

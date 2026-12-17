@@ -18,3 +18,10 @@ export const PEOPLE_SCOPES = [
 
 // 계정 표시 색 (추가 순서대로)
 export const ACCOUNT_COLORS = ['#2f6fd6', '#d9822b', '#2a9d6a', '#a24fc4'];
+
+// 웹(브라우저·안드로이드)에서 연결을 계속 유지하기 위한 '열쇠 교환소' (Google Apps Script 웹 앱 주소)
+//  - 비밀값(클라이언트 보안 비밀)은 Apps Script의 스크립트 속성에만 보관 → 여기에는 주소만 (공개돼도 무방)
+//  - 비워 두면 ⚙ → 연결 유지 설정에서 기기별로 넣을 수 있음. 둘 다 없으면 예전처럼 1시간마다 연결
+export const TOKEN_RELAY = '';
+// 로그인 후 돌아올 주소: 실제 서비스에서는 https://youngbaekim.github.io/mail/oauth.html (Google 콘솔 '승인된 리디렉션 URI'에 등록)
+export const OAUTH_REDIRECT = typeof location !== 'undefined' ? `${location.origin}${import.meta.env.BASE_URL}oauth.html` : '';

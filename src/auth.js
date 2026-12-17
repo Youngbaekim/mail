@@ -1,13 +1,15 @@
 // Google 로그인(계정별 접근 토큰) — Google Identity Services 토큰 방식
 // · 서버 없이 브라우저에서만 동작: 토큰은 1시간짜리이며 이 기기에만 보관
 // · 계정을 여러 개 등록하고, 계정마다 따로 토큰을 받음(login_hint로 계정 지정)
-import { CLIENT_ID, SCOPES, ACCOUNT_COLORS, PEOPLE_SCOPES } from './config.js';
+import { CLIENT_ID, SCOPES, ACCOUNT_COLORS, PEOPLE_SCOPES, TOKEN_RELAY, OAUTH_REDIRECT } from './config.js';
 
 // 점검용(?demo)은 따로 보관 → 실제 계정 목록과 섞이지 않음
 const P = new URLSearchParams(location.search).has('demo') ? 'ybm-demo-' : 'ybm-';
 const K_ACC = P + 'accounts';
 const K_TOK = P + 'tok-';
 const K_CID = 'ybm-client-id';
+const K_RT = P + 'rt-';          // 웹: 갱신 열쇠(이 기기에만)
+const K_RELAY = 'ybm-token-relay'; // 웹: 열쇠 교환소 주소(기기별 설정)
 
 const ls = {
   get(k, d = null) { try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -27,6 +29,74 @@ export const isDesktop = !!D;
 /* ───────── 클라이언트 ID ───────── */
 export const clientId = () => (D ? 'desktop' : CLIENT_ID || ls.get(K_CID, '') || '');
 export const setClientId = (v) => ls.set(K_CID, String(v || '').trim());
+
+/* ───────── 웹: 연결 유지 (Apps Script 열쇠 교환소 + 갱신 열쇠) ───────── */
+export const relayUrl = () => (D ? '' : (ls.get(K_RELAY, '') || TOKEN_RELAY || ''));
+export const setRelayUrl = (v) => ls.set(K_RELAY, String(v || '').trim());
+export const keepOn = () => !D && !!relayUrl();
+const rtOf = (email) => ls.get(K_RT + email, '');
+/** 이 계정은 화면 없이 새 토큰을 받을 수 있는가 (데스크톱 또는 웹 갱신 열쇠 보유) */
+export const canRefresh = (email) => !!D || (keepOn() && !!rtOf(email));
+async function relay(body) {
+  const url = relayUrl();
+  if (!url) throw new Error('연결 유지(열쇠 교환소) 주소가 설정되지 않았습니다.');
+  // text/plain → 사전 요청(preflight) 없이 Apps Script로 보냄
+  const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' });
+  if (!r.ok) throw new Error(`열쇠 교환소 응답 오류 (${r.status})`);
+  return r.json();
+}
+export async function relayPing() { const j = await relay({ op: 'ping' }); if (!j.ok) throw new Error(j.error || '응답 없음'); return j; }
+const b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+/**
+ * 코드 방식 로그인(새 창) → 교환소에서 접근 토큰 + 갱신 열쇠 받기
+ * 반드시 클릭 안에서 호출(창을 먼저 연 뒤 주소를 채움 → 팝업 차단 방지)
+ */
+async function codeSignIn({ hint = '', select = false } = {}) {
+  const win = window.open('', 'ybm-oauth', 'width=520,height=680');
+  if (!win) throw new Error('팝업이 차단되었습니다. 주소창의 팝업 허용을 눌러 주세요.');
+  try {
+    const verifier = b64u(crypto.getRandomValues(new Uint8Array(32)));
+    const challenge = b64u(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+    const state = b64u(crypto.getRandomValues(new Uint8Array(12)));
+    const q = new URLSearchParams({
+      client_id: clientId(), redirect_uri: OAUTH_REDIRECT, response_type: 'code', scope: SCOPES,
+      access_type: 'offline', prompt: select ? 'select_account consent' : 'consent', include_granted_scopes: 'true',
+      state, code_challenge: challenge, code_challenge_method: 'S256', ...(hint ? { login_hint: hint } : {}),
+    });
+    try { localStorage.removeItem('ybm-oauth-result'); } catch { /* 무시 */ }
+    win.location.href = `https://accounts.google.com/o/oauth2/v2/auth?${q}`;
+    const res = await new Promise((resolve, reject) => {
+      let done = false;
+      const finish = (fn, v) => { if (done) return; done = true; clearInterval(iv); removeEventListener('message', onMsg); fn(v); };
+      const take = (m) => { if (m && m.type === 'ybm-oauth' && m.state === state) finish(m.error ? reject : resolve, m.error ? new Error(m.error === 'access_denied' ? '접근을 허용하지 않았습니다.' : `로그인 실패: ${m.error}`) : m); };
+      const onMsg = (e) => { if (e.origin === location.origin) take(e.data); };
+      addEventListener('message', onMsg);
+      const t0 = Date.now();
+      const iv = setInterval(() => {
+        try { const v = localStorage.getItem('ybm-oauth-result'); if (v) take(JSON.parse(v)); } catch { /* 무시 */ }
+        if (!done && win.closed && Date.now() - t0 > 1500) {
+          setTimeout(() => { try { const v = localStorage.getItem('ybm-oauth-result'); if (v) take(JSON.parse(v)); } catch { /* 무시 */ } finish(reject, new Error('로그인 창을 닫았습니다')); }, 600);
+        }
+        if (Date.now() - t0 > 10 * 60_000) finish(reject, new Error('로그인 시간이 지났습니다'));
+      }, 500);
+    });
+    try { localStorage.removeItem('ybm-oauth-result'); } catch { /* 무시 */ }
+    const j = await relay({ op: 'exchange', code: res.code, redirect_uri: OAUTH_REDIRECT, code_verifier: verifier });
+    if (j.error) throw new Error(`연결 실패: ${j.error_description || j.error}`);
+    if (!NEED.every((sc) => String(j.scope || '').split(' ').includes(sc))) throw new Error('권한 항목 중 체크하지 않은 것이 있습니다. 다시 연결하면서 Gmail 관련 항목을 모두 체크해 주세요.');
+    return j;
+  } catch (e) { try { win.close(); } catch { /* 무시 */ } throw e; }
+}
+async function webRefresh(email) {
+  const rt = rtOf(email);
+  if (!rt) return false;
+  try {
+    const j = await relay({ op: 'refresh', refresh_token: rt });
+    if (j.error) { if (j.error === 'invalid_grant') ls.del(K_RT + email); return false; }
+    saveToken(email, j);
+    return true;
+  } catch { return false; }
+}
 
 /* ───────── 계정 목록 ───────── */
 export function accounts() { return ls.get(K_ACC, []); }
@@ -128,10 +198,11 @@ function addToList(email) {
 /** 새 계정 추가 (계정 선택 창) */
 export async function addAccount() {
   if (D) { const r = await D.signIn(); saveToken(r.email, r); addToList(r.email); return r.email; }
-  const r = await requestToken({ prompt: 'select_account consent' });
+  const r = keepOn() ? await codeSignIn({ select: true }) : await requestToken({ prompt: 'select_account consent' });
   const p = await whoAmI(r.access_token);
   const email = p.emailAddress.toLowerCase();
   saveToken(email, r);
+  if (r.refresh_token) ls.set(K_RT + email, r.refresh_token);
   const list = accounts();
   if (!list.some((a) => a.email === email)) {
     const used = new Set(list.map((a) => a.color));
@@ -155,12 +226,13 @@ export function reconnect(email, { force = false } = {}) {
       listeners.forEach((f) => f());
       return email;
     }
-    const r = await requestToken({ prompt: force ? 'consent' : '', login_hint: email });
+    const r = keepOn() ? await codeSignIn({ hint: email }) : await requestToken({ prompt: force ? 'consent' : '', login_hint: email });
     const who = await whoAmI(r.access_token);
     if (who.emailAddress.toLowerCase() !== email) {
       throw new Error(`다른 계정(${who.emailAddress})이 선택되었습니다. ${email} 계정을 골라 주세요.`);
     }
     saveToken(email, r);
+    if (r.refresh_token) ls.set(K_RT + email, r.refresh_token);
     listeners.forEach((f) => f());
     return email;
   })().finally(() => pending.delete(email));
@@ -211,7 +283,7 @@ export async function desktopRestore() {
 }
 /** 데스크톱: 창 없이 토큰 새로 받기 (갱신 토큰). 성공하면 true */
 export async function silentRefresh(email) {
-  if (!D) return false;
+  if (!D) return webRefresh(email);
   try {
     const r = await D.token(email);
     if (!r || r.error) return false;
@@ -224,10 +296,10 @@ const refreshing = new Map();
 const failedAt = new Map();
 export const isRefreshing = (email) => refreshing.has(email);
 /** 조용한 갱신까지 실패해 사용자가 [다시 연결]을 눌러야 하는 상태인지 (데스크톱 전용) */
-export const needsReconnect = (email) => !D || failedAt.has(email);
+export const needsReconnect = (email) => !canRefresh(email) || failedAt.has(email);
 export function ensureToken(email) {
   const t = token(email);
-  if (t || !D) return Promise.resolve(t);
+  if (t || !canRefresh(email)) return Promise.resolve(t);
   if (!refreshing.has(email)) {
     refreshing.set(email, silentRefresh(email).then((ok) => {
       if (ok) failedAt.delete(email); else failedAt.set(email, Date.now());
@@ -239,10 +311,9 @@ export function ensureToken(email) {
 
 /** 데스크톱: 만료가 가까운 계정 모두 조용히 갱신 */
 export async function refreshAllSilently(minLeftMs = 10 * 60_000) {
-  if (!D) return;
   let changed = false;
   for (const a of accounts()) {
-    if (tokenLeft(a.email) >= minLeftMs) continue;
+    if (!canRefresh(a.email) || tokenLeft(a.email) >= minLeftMs) continue;
     if (await silentRefresh(a.email)) { failedAt.delete(a.email); changed = true; }
     else if (!token(a.email)) { failedAt.set(a.email, Date.now()); changed = true; }
   }
@@ -253,7 +324,7 @@ export function removeAccount(email) {
   if (D) D.signOut(email).catch(() => {});
   const t = token(email);
   if (t && window.google?.accounts?.oauth2) { try { google.accounts.oauth2.revoke(t, () => {}); } catch { /* 무시 */ } }
-  ls.del(K_TOK + email);
+  ls.del(K_TOK + email); ls.del(K_RT + email);
   saveAccounts(accounts().filter((a) => a.email !== email));
 }
 
